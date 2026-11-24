@@ -830,6 +830,46 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         self.assertIn("*分析模型：gemini/gemini-2.5-flash*", out)
 
     @mock.patch("src.notification.get_config")
+    def test_dashboard_summary_keeps_low_score_sell_as_own_line(self, mock_get_config: mock.MagicMock):
+        mock_get_config.return_value = _make_config(report_renderer_enabled=False)
+        service = NotificationService()
+        sell = AnalysisResult(
+            code="600021",
+            name="上海电力",
+            sentiment_score=30,
+            trend_prediction="看空",
+            operation_advice="减仓",
+            decision_type="sell",
+            action="reduce",
+            action_label="减仓",
+            dashboard={"battle_plan": {"sniper_points": {
+                "ideal_buy": "无（空头排列禁止低吸）",
+                "take_profit": "全部止盈位：11.34",
+                "stop_loss": "清仓止损位：10.60",
+            }}},
+        )
+        watch = AnalysisResult(
+            code="161116",
+            name="黄金主题LOF",
+            sentiment_score=42,
+            trend_prediction="震荡",
+            operation_advice="观望",
+            action="watch",
+            action_label="观望",
+        )
+
+        out = service.generate_dashboard_report([sell, watch], report_date="2026-02-01")
+
+        summary = out.split("## 📊 分析结果摘要", 1)[1].split("---", 1)[0]
+        self.assertIn("🟠 **上海电力(600021)**: 减仓", summary)
+        self.assertIn("止盈 全部止盈位：11.34", summary)
+        self.assertIn("止损 清仓止损位：10.60", summary)
+        self.assertNotIn("买入 无（空头排列禁止低吸）", summary)
+        low_watch_line = next(line for line in summary.splitlines() if "低分观察" in line)
+        self.assertIn("黄金主题LOF(161116)", low_watch_line)
+        self.assertNotIn("上海电力", low_watch_line)
+
+    @mock.patch("src.notification.get_config")
     def test_generate_dashboard_report_shows_phase_decision_in_default_renderer(
         self, mock_get_config: mock.MagicMock
     ):

@@ -1564,10 +1564,12 @@ class NotificationService(
                 f"## 📊 {labels['summary_heading']}",
                 "",
             ])
-            # 非持仓且低分(<50)的候选: 收进一句话, 不占摘要版面
+            # 非持仓且低分(<50)的候选: 收进一句话, 不占摘要版面。
+            # 卖出/减仓是明确操作信号, 必须与头部 🔴卖出 计数一致单独成行, 不能被低分观察吞掉。
             low_watch = [r for r in sorted_results
                          if r.sentiment_score < 50
-                         and not (getattr(r, "held", False))]
+                         and not (getattr(r, "held", False))
+                         and display_decision_type_for_result(r, report_language=report_language) != "sell"]
             shown = [r for r in sorted_results if r not in low_watch]
             for r in shown:
                 signal_text, signal_emoji, _ = self._get_signal_level(r)
@@ -1575,8 +1577,10 @@ class NotificationService(
                 dash = r.dashboard or {}
                 battle = dash.get('battle_plan', {}) or {}
                 sniper = battle.get('sniper_points', {}) or {}
+                is_sell = display_decision_type_for_result(r, report_language=report_language) == "sell"
                 prices = []
-                if sniper.get('ideal_buy') and str(sniper['ideal_buy']) not in ('', 'N/A', '-'):
+                # 卖出/减仓信号不展示买入价: 空头排列的股票常给出"买入 无(...)"这类无效点位。
+                if not is_sell and sniper.get('ideal_buy') and str(sniper['ideal_buy']) not in ('', 'N/A', '-'):
                     prices.append(f"买入 {sniper['ideal_buy']}")
                 if sniper.get('take_profit') and str(sniper['take_profit']) not in ('', 'N/A', '-'):
                     prices.append(f"止盈 {sniper['take_profit']}")
