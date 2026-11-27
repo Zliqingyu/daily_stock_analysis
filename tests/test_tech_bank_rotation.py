@@ -1,0 +1,45 @@
+import numpy as np
+import pandas as pd
+
+from scripts import tech_bank_rotation as tbr
+
+
+def _frame(n=120, trend=0.01):
+    idx = pd.date_range("2021-01-01", periods=n, freq="B")
+    close = 10 * (1 + np.arange(n) * trend)
+    return pd.DataFrame({"open": close, "close": close, "high": close,
+                         "low": close, "volume": np.ones(n)}, index=idx)
+
+
+def test_macd_signal_rising_and_flat():
+    rising = _frame()
+    sig = tbr.macd_signal(rising["close"], 26, 52, 5)
+    assert sig.iloc[-1] == 1.0
+    flat = _frame(trend=0.0)
+    assert tbr.macd_signal(flat["close"], 26, 52, 5).iloc[-1] == 0.0
+
+
+def test_leg_returns_shift_signal_by_one_day():
+    df = _frame()
+    signal = pd.Series(0.0, index=df.index)
+    signal.iloc[10:] = 1.0
+    net, pos = tbr.leg_returns(df, signal, cost=0.0)
+    assert pos.iloc[10] == 0.0
+    assert pos.iloc[11] == 1.0
+    assert np.isclose(net.iloc[11], df["open"].iloc[12] / df["open"].iloc[11] - 1)
+
+
+def test_build_rotation_weights_and_no_lookahead(monkeypatch):
+    frames = {c: _frame(trend=0.01 if c.startswith("6") else 0.0)
+              for c in ["600001", "600002", "000001", "000002"]}
+    monkeypatch.setattr(tbr, "load_bars",
+                        lambda code, start, end: frames[code].copy())
+    panel = tbr.build_rotation(["600001", "600002"], ["000001", "000002"],
+                               "20210101", "20210131", 26, 52, 5, 0.001)
+    assert (panel["tech_weight"] + panel["bank_weight"] == 1.0).all()
+    assert panel["tech_weight"].between(0, 1).all()
+    expected = (panel["tech_weight"] * panel["tech_net"]
+                + panel["bank_weight"] * panel["bank_net"]
+                - 0.001 * (panel["tech_weight"].diff().abs()
+                           + panel["bank_weight"].diff().abs()).fillna(0.0))
+    assert np.allclose(panel["rotation_net"], expected.dropna())

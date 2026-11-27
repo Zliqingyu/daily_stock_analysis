@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Research-only tech/bank rotation backtest.
+
+The tech leg holds a basket of semiconductor stocks gated by a MACD trend
+filter. Capital not used by the tech leg is rotated into an equal-weight bank
+/dividend basket. Signals are computed at close t and executed at open t+1.
+
+This script never places orders and is not wired into the daily analysis flow.
+"""
+import argparse
+import json
+from pathlib import Path
+
+import akshare as ak
+import numpy as np
+import pandas as pd
+
+DEFAULT_TECH = ["688981", "002371", "603501", "300661", "688012", "600460"]
+DEFAULT_BANK = ["601166", "600036", "000001", "601288", "600028", "601857"]
+
+
+def load_bars(code: str, start: str, end: str) -> pd.DataFrame:
+    if code[0] in "56" or len(code) == 5:
+        df = ak.fund_etf_hist_em(symbol=code, period="daily",
+                                 start_date=start, end_date=end, adjust="qfq")
+    else:
+        df = ak.stock_zh_a_hist(symbol=code, period="daily",
+                                start_date=start, end_date=end, adjust="qfq")
+    df = df.rename(columns={"日期": "date", "开盘": "open", "收盘": "close",
+                            "最高": "high", "最低": "low", "成交量": "volume"})
+    df["date"] = pd.to_datetime(df["date"])
+    return df.set_index("date").sort_index()
+
+
+def ema(series: pd.Series, span: int) -> pd.Series:
+    return series.ewm(span=span, adjust=False).mean()
+
+
+def macd_signal(close: pd.Series, fast: int, slow: int, signal: int) -> pd.Series:
+    dif = ema(close, fast) - ema(close, slow)
+    dea = ema(dif, signal)
+    return (dif > dea).astype(float)
+
+
+def leg_returns(df: pd.DataFrame, signal: pd.Series, cost: float):
+    """Return (net return series, executed position series)."""
+    px = df["open"]
+    pos = signal.shift(1).reindex(px.index).fillna(0.0)
+    forward = px.pct_change(fill_method=None).shift(-1)
+    net = pos * forward - cost * pos.diff().abs().fillna(0.0)
+    return net, pos
+
+
+def basket_returns(codes, start, end, signal_fn, cost):
+    nets, positions = [], []
+    for code in codes:
+        df = load_bars(code, start, end)
+        net, pos = leg_returns(df, signal_fn(df), cost)
+        nets.append(net.rename(code))
+        positions.append(pos.rename(code))
+    return pd.concat(nets, axis=1).mean(axis=1), pd.concat(positions, axis=1).mean(axis=1)
+
+
+def build_rotation(tech_codes, bank_codes, start, end, fast, slow, signal, cost):
+    def tech_signal(df):
+        return macd_signal(df["close"], fast, slow, signal)
+
+    def bank_signal(df):
+        return pd.Series(1.0, index=df.index)
+
+    tech_net, tech_weight = basket_returns(tech_codes, start, end, tech_signal, cost)
+    bank_net, _ = basket_returns(bank_codes, start, end, bank_signal, cost)
+    idx = tech_net.index.intersection(bank_net.index)
+    tech_net, tech_weight = tech_net.loc[idx], tech_weight.loc[idx]
+    bank_net = bank_net.loc[idx]
+    bank_weight = 1.0 - tech_weight
+    turnover = (tech_weight.diff().abs() + bank_weight.diff().abs()).fillna(0.0)
+    rotation = tech_weight * tech_net + bank_weight * bank_net - cost * turnover
+    return pd.DataFrame({
+        "tech_net": tech_net,
+        "bank_net": bank_net,
+        "tech_weight": tech_weight,
+        "bank_weight": bank_weight,
+        "rotation_net": rotation,
+    }).dropna()
+
+
+def summarize(returns: pd.Series):
+    if len(returns) < 30:
+        return {"cagr": None, "maxdd": None, "days": int(len(returns))}
+    equity = (1 + returns).cumprod()
+    years = (returns.index[-1] - returns.index[0]).days / 365.25
+    cagr = (equity.iloc[-1] ** (1 / years) - 1) * 100 if years > 0 else None
+    maxdd = ((equity / equity.cummax()) - 1).min() * 100
+    return {"cagr": round(float(cagr), 2) if cagr is not None else None,
+            "maxdd": round(float(maxdd), 2), "years": round(years, 2)}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--tech-codes", default=",".join(DEFAULT_TECH))
+    p.add_argument("--bank-codes", default=",".join(DEFAULT_BANK))
+    p.add_argument("--start", default="20210101")
+    p.add_argument("--end", default="20261127")
+    p.add_argument("--fast", type=int, default=26)
+    p.add_argument("--slow", type=int, default=52)
+    p.add_argument("--signal", type=int, default=5)
+    p.add_argument("--cost", type=float, default=0.001)
+    p.add_argument("--json-out", default="")
+    args = p.parse_args()
+
+    tech = [c.strip() for c in args.tech_codes.split(",") if c.strip()]
+    bank = [c.strip() for c in args.bank_codes.split(",") if c.strip()]
+    panel = build_rotation(tech, bank, args.start, args.end,
+                           args.fast, args.slow, args.signal, args.cost)
+    full = summarize(panel["rotation_net"])
+    train = summarize(panel["rotation_net"].loc["2021-01-01":"2024-12-31"])
+    test = summarize(panel["rotation_net"].loc["2025-01-01":])
+
+    print(f"tech={','.join(tech)}")
+    print(f"bank={','.join(bank)}")
+    print(f"MACD({args.fast},{args.slow},{args.signal}) cost={args.cost:.4f}/side")
+    print(f"full   CAGR={full['cagr']}%  maxDD={full['maxdd']}%")
+    print(f"train  CAGR={train['cagr']}%  maxDD={train['maxdd']}%")
+    print(f"test   CAGR={test['cagr']}%  maxDD={test['maxdd']}%")
+    print(f"avg tech weight={panel['tech_weight'].mean():.3f}")
+
+    if args.json_out:
+        out = {"full": full, "train": train, "test": test,
+               "avg_tech_weight": float(panel["tech_weight"].mean())}
+        Path(args.json_out).write_text(
+            json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"saved {args.json_out}")
+
+
+if __name__ == "__main__":
+    main()
