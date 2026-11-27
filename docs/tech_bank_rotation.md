@@ -41,11 +41,30 @@ python scripts/tech_bank_rotation.py --start 20160101 --capital 100000 --lot-siz
 
 ## 低换手现实版
 
-`scripts/rotation_lowfreq_backtest.py` 加入月度/周度调仓、最小偏离阈值和最多持仓数，默认月度、5% 阈值、最多 10 只、原始价、真实费用：
+`scripts/rotation_lowfreq_backtest.py` 加入月度/周度调仓、最小偏离阈值和最多持仓数，默认月度、5% 阈值、最多 10 只、真实费用：
 
 ```bash
-python scripts/rotation_lowfreq_backtest.py --adjust '' --freq M --threshold 0.05 --max-pos 10
+python scripts/rotation_lowfreq_backtest.py --freq M --threshold 0.05 --max-pos 10
 ```
+
+价格口径是"原始价成交、前复权估值"：
+
+- 买卖按**未复权开盘价**成交（真实现金、100 股整数手），信号（MACD、20 日动量、20 日已实现波动）全部用**前复权收盘**计算，避免除权日假跳空。
+- 持股数每日按 qfq/原始的复权因子比例调整（factor_t = qfq_close_t / raw_close_t，shares_t = shares_{t-1} × factor_t / factor_{t-1}），净值 = 调整后股数 × 原始收盘，分红/拆分因此计入总回报。
+- 停牌/缺失收盘按最后已知收盘前向填充估值，持仓绝不按零计价。
+- 面板额外加载窗口前 180 个自然日做信号预热，回测窗口**第一个交易日即调仓**。
+- 调仓日先卖后买，买入按可用现金截断，日内不会出现负现金。
+
+### 可选波动率目标叠加（VT）
+
+加 `--vol-target` 后科技腿按 `min(1, 目标波动 / 20日已实现波动)` 缩放（用前复权科技篮子日收益、年化 252），缩出去的部分留现金，银行腿不变；目标波动默认 0.22，可用 `--target-vol` 覆盖：
+
+```bash
+python scripts/rotation_lowfreq_backtest.py --vol-target              # VT22
+python scripts/rotation_lowfreq_backtest.py --vol-target --target-vol 0.15
+```
+
+参考（2021-01-01 ~ 2026-11-27，5 万本金，默认标的，月度调仓）：baseline CAGR 17.27% / 最大回撤 -23.47% / 626 笔；VT22 CAGR 18.84% / 最大回撤 -13.66% / 542 笔。
 
 ## 每日目标仓位提示
 
@@ -62,4 +81,4 @@ python scripts/rotation_plan.py --as-of 2026-11-27 --json-out data/rotation_plan
 
 - 默认参数是在原 6+6 标的上研究得到的，换标的后必须重新验证，不能直接当作收益承诺。
 - 结果对“分数仓位转移”敏感：二值切换（只要有科技仓位就 100% 科技）表现明显更差。
-- 未计滑点、涨跌停无法成交、停牌、股息税和融资成本；不构成投资建议。
+- 未计滑点、涨跌停无法成交、股息税和融资成本；停牌日按最后已知收盘估值、无法调仓。qfq 复权因子含未来分红信息（严格 point-in-time 回测不可用此口径成交价）。不构成投资建议。

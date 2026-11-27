@@ -2,7 +2,11 @@
 """Low-frequency spot rotation backtest with real A-share fees.
 
 Monthly/weekly rebalance, min deviation, max position cap, 100-share lots.
-Research only: no orders, no integration with the daily flow.
+Trades execute at raw (unadjusted) opens with real cash and lot sizing, while
+the equity curve is marked with the qfq total-return series so dividends and
+splits are included: held share counts are rescaled daily by the ratio of the
+qfq/raw adjustment factors. Signals use qfq closes to avoid fake ex-rights
+gaps. Research only: no orders, no integration with the daily flow.
 """
 import argparse
 import json
@@ -13,42 +17,93 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.tech_bank_rotation import load_bars, macd_signal, ema, trade_cost  # noqa: E402
+from scripts.tech_bank_rotation import load_bars, ema, trade_cost  # noqa: E402
 
 DEFAULT_TECH = ["002371", "600460", "002049", "603986", "300661",
                 "603501", "600584", "002156"]
 DEFAULT_BANK = ["601166", "600036", "000001", "601288", "600028", "601857",
                 "601398", "601939", "601988", "601328", "600016", "601088",
                 "600900", "601998"]
+WARMUP_DAYS = 180
+VOL_WINDOW = 20
+ANNUALIZATION = 252
 
 
 def should_trade(target_value, current_value, equity, threshold):
     return abs(target_value - current_value) > threshold * equity
 
 
-def build_panel(codes, start, end, adjust):
-    opens, closes = {}, {}
-    for code in codes:
-        df = load_bars(code, start, end, adjust=adjust)
-        opens[code] = df["open"]
-        closes[code] = df["close"]
-    op = pd.concat(opens, axis=1).dropna().loc[start:end]
-    return op, pd.concat(closes, axis=1).reindex(op.index)
+def vol_scale(realized_vol, target_vol):
+    """Tech-sleeve scale min(1, target/realized); 1.0 when vol is unknown."""
+    if realized_vol is None or not realized_vol > 0:
+        return 1.0
+    return float(min(1.0, target_vol / realized_vol))
 
 
-def simulate(op, cl, tech, bank, capital, lot, threshold, max_pos, freq, adjust):
-    dif = {c: ema(cl[c], 26) - ema(cl[c], 52) for c in tech}
+def compute_signal_inputs(cl_qfq, tech, bank):
+    """MACD and momentum inputs must come from qfq closes: raw prices fake
+    trend breaks at ex-rights gaps."""
+    dif = {c: ema(cl_qfq[c], 26) - ema(cl_qfq[c], 52) for c in tech}
     dea = {c: ema(dif[c], 5) for c in tech}
     hist = {c: dif[c] - dea[c] for c in tech}
-    mom = {c: cl[c] / cl[c].shift(20) - 1 for c in bank}
+    mom = {c: cl_qfq[c] / cl_qfq[c].shift(20) - 1 for c in bank}
+    return dif, dea, hist, mom
+
+
+def build_panel(codes, start, end):
+    """Aligned raw open/close plus qfq close panels, indexed on raw trade days.
+
+    Loads WARMUP_DAYS of extra history before `start` so the first rebalance
+    of the backtest window uses warmed-up signals.
+    """
+    warm = (pd.Timestamp(start) - pd.Timedelta(days=WARMUP_DAYS)).strftime("%Y%m%d")
+    opens, closes, qfq = {}, {}, {}
+    for code in codes:
+        raw = load_bars(code, warm, end, adjust="")
+        opens[code] = raw["open"]
+        closes[code] = raw["close"]
+        qfq[code] = load_bars(code, warm, end, adjust="qfq")["close"]
+    op = pd.concat(opens, axis=1).dropna()
+    cl = pd.concat(closes, axis=1).reindex(op.index)
+    cl_qfq = pd.concat(qfq, axis=1).reindex(op.index).ffill()
+    return op, cl, cl_qfq
+
+
+def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
+             freq, start=None, target_vol=None):
+    """Integer-lot, real-fee simulation.
+
+    Executes at raw opens (real cash, 100-share lots) and marks equity with
+    raw closes while rescaling overnight shares daily by the qfq/raw factor
+    ratio (factor_t = qfq_close_t / raw_close_t), so the curve carries
+    dividends and splits without distorting execution prices. Missing closes
+    (suspensions) are forward-filled: a held position is never marked at zero.
+    """
+    cl = cl.ffill()
+    cl_qfq = cl_qfq.ffill()
+    factor = (cl_qfq / cl).ffill().fillna(1.0)
+    dif, dea, hist, mom = compute_signal_inputs(cl_qfq, tech, bank)
+    realized_vol = None
+    if tech:
+        basket = pd.concat([cl_qfq[c] for c in tech], axis=1).mean(axis=1)
+        realized_vol = basket.pct_change().rolling(VOL_WINDOW).std() \
+            * ANNUALIZATION ** 0.5
     shares = {c: 0 for c in op.columns}
     cash = float(capital)
     equity = float(capital)
     curve, trades = [], 0
     period_key = None
+    begin = 1
+    if start is not None:
+        begin = max(1, op.index.searchsorted(pd.Timestamp(start)))
 
-    for i in range(1, len(op)):
+    for i in range(begin, len(op)):
         date = op.index[i]
+        # Corporate-action adjustment applies to shares held overnight; shares
+        # bought at today's open already trade at post-action prices.
+        for c in op.columns:
+            if shares[c]:
+                shares[c] *= factor[c].iloc[i] / factor[c].iloc[i - 1]
         if freq == "M":
             key = (date.year, date.month)
         else:
@@ -57,33 +112,56 @@ def simulate(op, cl, tech, bank, capital, lot, threshold, max_pos, freq, adjust)
         period_key = key
 
         if do_rebalance:
-            on = [c for c in tech if dif[c].iloc[i - 1] > dea[c].iloc[i - 1]]
-            on = sorted(on, key=lambda c: hist[c].iloc[i - 1], reverse=True)[:max_pos]
-            tech_w = sum(dif[c].iloc[i - 1] > dea[c].iloc[i - 1] for c in tech) / len(tech)
+            j = i - 1
+            on = [c for c in tech if dif[c].iloc[j] > dea[c].iloc[j]]
+            on = sorted(on, key=lambda c: hist[c].iloc[j], reverse=True)[:max_pos]
+            tech_w = sum(dif[c].iloc[j] > dea[c].iloc[j] for c in tech) / len(tech)
+            scale = 1.0
+            if target_vol is not None:
+                scale = vol_scale(realized_vol.iloc[j], target_vol)
             bank_slots = max(0, min(len(bank), max_pos - len(on)))
-            bank_pick = sorted(bank, key=lambda c: mom[c].iloc[i - 1],
+            bank_pick = sorted(bank, key=lambda c: mom[c].iloc[j],
                                reverse=True)[:bank_slots]
             target = {c: 0.0 for c in op.columns}
             for c in on:
-                target[c] = equity * tech_w / len(on) if on else 0.0
+                target[c] = equity * tech_w * scale / len(on)
             for c in bank_pick:
-                target[c] = equity * (1 - tech_w) / len(bank_pick) if bank_pick else 0.0
+                target[c] = equity * (1 - tech_w) / len(bank_pick)
 
+            wants = {}
             for c in op.columns:
                 px = op[c].iloc[i]
-                want = int(target[c] // (px * lot)) * lot
-                if not should_trade(target[c], shares[c] * px, equity, threshold):
-                    continue
-                delta = want - shares[c]
-                if delta:
-                    fee = trade_cost(abs(delta) * px, date, delta < 0)
+                wants[c] = int(target[c] // (px * lot)) * lot if px > 0 else 0
+            # Sells first so buys never overdraw the cash account.
+            for c in op.columns:
+                px = op[c].iloc[i]
+                if wants[c] < shares[c] and should_trade(
+                        target[c], shares[c] * px, equity, threshold):
+                    delta = wants[c] - shares[c]
+                    fee = trade_cost(abs(delta) * px, date, True)
                     cash -= delta * px + fee
-                    shares[c] = want
+                    shares[c] = wants[c]
                     trades += 1
+            for c in op.columns:
+                px = op[c].iloc[i]
+                delta = wants[c] - shares[c]
+                if delta <= 0 or not should_trade(
+                        target[c], shares[c] * px, equity, threshold):
+                    continue
+                # Cap buys by available cash so the account stays solvent.
+                while delta > 0 and delta * px + trade_cost(
+                        delta * px, date, False) > cash:
+                    delta -= lot
+                if delta <= 0:
+                    continue
+                fee = trade_cost(delta * px, date, False)
+                cash -= delta * px + fee
+                shares[c] += delta
+                trades += 1
         equity = cash + sum(shares[c] * cl[c].iloc[i] for c in op.columns)
         curve.append(equity)
 
-    return pd.Series(curve, index=op.index[1:]), trades
+    return pd.Series(curve, index=op.index[begin:]), trades
 
 
 def summarize(equity, capital):
@@ -103,7 +181,11 @@ def main():
     p.add_argument("--threshold", type=float, default=0.05)
     p.add_argument("--max-pos", type=int, default=10)
     p.add_argument("--freq", choices=["M", "W"], default="M")
-    p.add_argument("--adjust", default="", choices=["", "qfq"])
+    p.add_argument("--vol-target", action="store_true",
+                   help="scale the tech sleeve by min(1, target vol / realized "
+                        "20d vol); the scaled-down part stays in cash")
+    p.add_argument("--target-vol", type=float, default=0.22,
+                   help="annualized target volatility for --vol-target")
     p.add_argument("--start", default="20210101")
     p.add_argument("--end", default="20261127")
     p.add_argument("--json-out", default="")
@@ -111,11 +193,14 @@ def main():
 
     tech = [c.strip() for c in args.tech.split(",") if c.strip()]
     bank = [c.strip() for c in args.bank.split(",") if c.strip()]
-    op, cl = build_panel(tech + bank, args.start, args.end, args.adjust)
-    eq, trades = simulate(op, cl, tech, bank, args.capital, args.lot,
-                          args.threshold, args.max_pos, args.freq, args.adjust)
+    op, cl, cl_qfq = build_panel(tech + bank, args.start, args.end)
+    eq, trades = simulate(op, cl, cl_qfq, tech, bank, args.capital, args.lot,
+                          args.threshold, args.max_pos, args.freq,
+                          start=args.start,
+                          target_vol=args.target_vol if args.vol_target else None)
     summary = summarize(eq, args.capital)
     summary["trades"] = trades
+    summary["vol_target"] = args.target_vol if args.vol_target else None
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.json_out:
         Path(args.json_out).write_text(
