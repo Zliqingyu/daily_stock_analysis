@@ -104,7 +104,9 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
         for c in op.columns:
             if shares[c]:
                 shares[c] *= factor[c].iloc[i] / factor[c].iloc[i - 1]
-        if freq == "M":
+        if freq == "D":
+            key = date
+        elif freq == "M":
             key = (date.year, date.month)
         else:
             key = (date.isocalendar().year, date.isocalendar().week)

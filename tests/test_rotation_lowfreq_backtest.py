@@ -58,6 +58,15 @@ def test_first_window_day_rebalances_with_warm_signals():
     assert eq.iloc[0] > 100_000
 
 
+def test_daily_frequency_is_not_weekly():
+    op, raw, qfq = _panel(n=60)
+    _, daily = rlb.simulate(op, raw, qfq, ["A"], [], 100_000, 100,
+                            0.0, 1, "D")
+    _, weekly = rlb.simulate(op, raw, qfq, ["A"], [], 100_000, 100,
+                             0.0, 1, "W")
+    assert daily >= weekly
+
+
 def test_vol_scale_bounds():
     assert rlb.vol_scale(0.10, 0.22) == 1.0
     assert rlb.vol_scale(0.88, 0.22) == 0.25
