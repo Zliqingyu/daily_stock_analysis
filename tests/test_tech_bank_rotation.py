@@ -11,6 +11,18 @@ def _frame(n=120, trend=0.01):
                          "low": close, "volume": np.ones(n)}, index=idx)
 
 
+def test_load_bars_drops_nonpositive_qfq_prices(monkeypatch):
+    raw = pd.DataFrame({
+        "日期": ["2021-01-04", "2021-01-05"],
+        "开盘": [10.0, -1.0], "收盘": [10.0, -1.0],
+        "最高": [11.0, 0.0], "最低": [9.0, -2.0], "成交量": [100, 100],
+    })
+    monkeypatch.setattr(tbr.ak, "stock_zh_a_hist", lambda **kwargs: raw.copy())
+    out = tbr.load_bars("000001", "20210101", "20210105")
+    assert len(out) == 1
+    assert out.index[0] == pd.Timestamp("2021-01-04")
+
+
 def test_macd_signal_rising_and_flat():
     rising = _frame()
     sig = tbr.macd_signal(rising["close"], 26, 52, 5)

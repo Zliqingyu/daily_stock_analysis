@@ -28,6 +28,9 @@ def load_bars(code: str, start: str, end: str) -> pd.DataFrame:
                                 start_date=start, end_date=end, adjust="qfq")
     df = df.rename(columns={"日期": "date", "开盘": "open", "收盘": "close",
                             "最高": "high", "最低": "low", "成交量": "volume"})
+    # Long qfq history can contain non-positive adjusted prices after large
+    # corporate actions; those bars produce infinite returns and must be dropped.
+    df = df[(df["open"] > 0) & (df["close"] > 0)].copy()
     df["date"] = pd.to_datetime(df["date"])
     return df.set_index("date").sort_index()
 
