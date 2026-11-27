@@ -41,6 +41,21 @@ def test_leg_returns_shift_signal_by_one_day():
     assert np.isclose(net.iloc[11], df["open"].iloc[12] / df["open"].iloc[11] - 1)
 
 
+def test_simulate_finite_capital_uses_integer_lots_and_no_leverage():
+    idx = pd.date_range("2021-01-01", periods=80, freq="B")
+    prices = {c: np.linspace(10 + i, 20 + i, len(idx))
+              for i, c in enumerate(["600001", "600002", "000001", "000002"])}
+    op = pd.DataFrame(prices, index=idx)
+    cl = op * 1.01
+    equity, shares, cash = tbr.simulate_finite_capital(
+        op, cl, ["600001", "600002"], ["000001", "000002"],
+        26, 52, 5, capital=10_000, lot_size=100, cost=0.001)
+    assert all(v % 100 == 0 for v in shares.values())
+    assert cash >= -1e-6
+    assert len(equity) == len(idx) - 1
+    assert equity.iloc[-1] > 0
+
+
 def test_build_rotation_weights_and_no_lookahead(monkeypatch):
     frames = {c: _frame(trend=0.01 if c.startswith("6") else 0.0)
               for c in ["600001", "600002", "000001", "000002"]}

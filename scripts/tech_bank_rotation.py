@@ -99,6 +99,55 @@ def summarize(returns: pd.Series):
             "maxdd": round(float(maxdd), 2), "years": round(years, 2)}
 
 
+def load_panel(codes, start, end):
+    """Aligned open/close panel; qfq bars with non-positive prices are dropped."""
+    opens, closes = {}, {}
+    for code in codes:
+        df = load_bars(code, start, end)
+        opens[code] = df["open"]
+        closes[code] = df["close"]
+    op = pd.concat(opens, axis=1).dropna()
+    cl = pd.concat(closes, axis=1).reindex(op.index)
+    return op, cl
+
+
+def simulate_finite_capital(op, cl, tech_codes, bank_codes, fast, slow,
+                            signal, capital, lot_size, cost):
+    """Integer-lot, no-leverage simulation with leftover cash kept as cash."""
+    codes = list(op.columns)
+    tech_signals = {c: macd_signal(cl[c], fast, slow, signal) for c in tech_codes}
+    shares = {c: 0 for c in codes}
+    cash = float(capital)
+    equity_path = []
+
+    for i in range(1, len(op)):
+        equity = equity_path[-1] if equity_path else float(capital)
+        tech_on = [c for c in tech_codes if tech_signals[c].iloc[i - 1] == 1]
+        target = {c: equity / len(tech_codes) if c in tech_on else 0.0
+                  for c in tech_codes}
+        bank_share = (1 - len(tech_on) / len(tech_codes)) / len(bank_codes)
+        for c in bank_codes:
+            target[c] = equity * bank_share
+
+        trade_cost = 0.0
+        for c in codes:
+            px = op[c].iloc[i]
+            desired = int(target[c] // (px * lot_size)) * lot_size
+            delta = desired - shares[c]
+            if delta:
+                trade_cost += abs(delta) * px * cost
+                cash -= delta * px
+                shares[c] = desired
+        cash -= trade_cost
+        equity_path.append(cash + sum(shares[c] * cl[c].iloc[i] for c in codes))
+
+    return pd.Series(equity_path, index=op.index[1:]), shares, cash
+
+
+def summarize_equity(equity: pd.Series, start, end):
+    return summarize(equity.loc[start:end].pct_change().dropna())
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--tech-codes", default=",".join(DEFAULT_TECH))
@@ -109,6 +158,9 @@ def main():
     p.add_argument("--slow", type=int, default=52)
     p.add_argument("--signal", type=int, default=5)
     p.add_argument("--cost", type=float, default=0.001)
+    p.add_argument("--capital", type=float, default=0.0,
+                   help="initial capital for integer-lot simulation; 0 disables it")
+    p.add_argument("--lot-size", type=int, default=100)
     p.add_argument("--json-out", default="")
     args = p.parse_args()
 
@@ -128,9 +180,25 @@ def main():
     print(f"test   CAGR={test['cagr']}%  maxDD={test['maxdd']}%")
     print(f"avg tech weight={panel['tech_weight'].mean():.3f}")
 
+    if args.capital > 0:
+        op, cl = load_panel(tech + bank, args.start, args.end)
+        equity, shares, cash = simulate_finite_capital(
+            op, cl, tech, bank, args.fast, args.slow, args.signal,
+            args.capital, args.lot_size, args.cost)
+        cf = summarize_equity(equity, args.start, args.end)
+        ctr = summarize_equity(equity, "2021-01-01", "2024-12-31")
+        cte = summarize_equity(equity, "2025-01-01", args.end)
+        print(f"finite capital={args.capital:.0f} lot={args.lot_size}")
+        print(f"finite full  CAGR={cf['cagr']}%  maxDD={cf['maxdd']}%")
+        print(f"finite train CAGR={ctr['cagr']}%  maxDD={ctr['maxdd']}%")
+        print(f"finite test  CAGR={cte['cagr']}%  maxDD={cte['maxdd']}%")
+        print(f"final equity={equity.iloc[-1]:.2f} cash={cash:.2f}")
+
     if args.json_out:
         out = {"full": full, "train": train, "test": test,
                "avg_tech_weight": float(panel["tech_weight"].mean())}
+        if args.capital > 0:
+            out["finite_capital"] = {"full": cf, "train": ctr, "test": cte}
         Path(args.json_out).write_text(
             json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"saved {args.json_out}")
