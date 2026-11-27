@@ -24,6 +24,7 @@ sys.path.insert(0, str(HOME / "scripts"))
 
 LOG = HOME / "logs" / f"price_alert_{datetime.now():%Y%m%d}.log"
 STATE = os.path.expanduser("~/.price_alert_state.json")
+LOCK_PATH = HOME / "data" / "plan_locks.json"
 DRY = "--dry" in sys.argv
 FORCE = "--force" in sys.argv
 
@@ -94,6 +95,9 @@ def portfolio():
 
 def main():
     from next_day_plan import extract_levels
+    from src.services.plan_lock import (
+        apply_locks_to_levels, load_locks, save_locks, validate_plan,
+    )
 
     now = datetime.now()
     today = now.date().isoformat()
@@ -104,6 +108,19 @@ def main():
         log("无日报文件, 跳过")
         return 0
     levels = extract_levels(str(report))
+    # Lock the exit plan: stop may only move up, target may never move down.
+    locks = load_locks(str(LOCK_PATH))
+    before = {l["code"]: (l.get("stop"), l.get("tp")) for l in levels}
+    levels, locks = apply_locks_to_levels(levels, locks)
+    save_locks(str(LOCK_PATH), locks)
+    for l in levels:
+        old = before.get(l["code"])
+        if old and old != (l.get("stop"), l.get("tp")):
+            log(f"计划锁定 {l['code']}: 止损/止盈保持 {l.get('stop')}/{l.get('tp')} "
+                f"(日报建议 {old[0]}/{old[1]})")
+        warnings = validate_plan(l.get("entry", 0), l.get("stop", 0), l.get("tp", 0))
+        if warnings:
+            log(f"点位校验 {l['code']}: {'; '.join(warnings)}")
     held, cash = portfolio()
 
     quote_codes = {l["code"] for l in levels}
