@@ -33,6 +33,17 @@ python scripts/tech_bank_rotation.py --start 20160101 --capital 100000 --lot-siz
 
 该模式按 100 股整数倍下单、买不起就少买、剩余留现金、不加杠杆，输出 `finite full/train/test` 三档年化与期末现金。
 
+## 每日目标仓位提示
+
+`scripts/rotation_plan.py` 用同一规则按最新收盘生成次日开盘的目标仓位，只输出建议，不下单：
+
+```bash
+python scripts/rotation_plan.py --capital 100000
+python scripts/rotation_plan.py --as-of 2026-11-27 --json-out data/rotation_plan.json
+```
+
+输出包含科技腿权重、在场/空仓标的、银行腿等权目标、整数股目标股数及估算剩余现金。股数按最新收盘价估算，实际成交价是下一交易日开盘价，会有偏差。
+
 ## 注意事项
 
 - 默认参数是在原 6+6 标的上研究得到的，换标的后必须重新验证，不能直接当作收益承诺。
