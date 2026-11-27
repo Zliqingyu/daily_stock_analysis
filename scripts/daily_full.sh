@@ -36,11 +36,15 @@ fi
 echo "[$(date +%T)] watchlist=$STOCKS" >> "$LOG"
 
 # 第一轮: 大盘复盘
-timeout 4500 python main.py --market-review --force-run --max-runtime 4440 >> "$LOG" 2>&1
+timeout 4500 python main.py --market-review --force-run --max-runtime 4440 --no-notify >> "$LOG" 2>&1
 echo "[$(date +%T)] market-review exit $?" >> "$LOG"
 # 第二轮: 自选股分析
-timeout 3300 python main.py --stocks "$STOCKS" --no-market-review --force-run --max-runtime 3240 >> "$LOG" 2>&1
+timeout 3300 python main.py --stocks "$STOCKS" --no-market-review --force-run --max-runtime 3240 --no-notify >> "$LOG" 2>&1
 echo "[$(date +%T)] full exit $?" >> "$LOG"
 # 第三轮: AlphaSift 选股
 timeout 3300 python scripts/alphasift_screen_and_analyze.py >> "$LOG" 2>&1
 echo "[$(date +%T)] alphasift exit $?" >> "$LOG"
+# 第四轮: 交易助手 prompt + 精简邮件（只发挂单清单/摘要）
+python scripts/trading_assistant.py >> "$LOG" 2>&1
+python scripts/send_digest_email.py >> "$LOG" 2>&1
+echo "[$(date +%T)] digest email exit $?" >> "$LOG"

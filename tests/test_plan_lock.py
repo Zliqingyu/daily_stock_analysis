@@ -71,3 +71,91 @@ def test_apply_locks_to_levels_prevents_drift():
     levels2, locks = apply_locks_to_levels(drifted, locks)
     assert levels2[0]["stop"] == 42.50, "alert stop must stay locked"
     assert levels2[0]["tp"] == 45.50, "alert tp must stay locked"
+
+
+def test_should_alert_buy_rejects_tight_entry_stop_gap():
+    from src.services.plan_lock import should_alert_buy
+
+    ok, reason = should_alert_buy(43.00, 42.50, 45.80)
+    assert ok is False
+    assert "间距" in reason or "gap" in reason
+
+
+def test_should_alert_buy_accepts_proper_gap_and_rr():
+    from src.services.plan_lock import should_alert_buy
+
+    ok, reason = should_alert_buy(43.00, 41.50, 46.00)
+    assert ok is True, reason
+
+
+def test_alert_decisions_cancel_buy_after_stop():
+    from src.services.plan_lock import alert_decisions
+
+    level = {"code": "600036", "entry": 43.00, "stop": 42.50, "tp": 45.80}
+    at_entry = alert_decisions(level, 42.98, {})
+    assert at_entry["buy"] is False
+    assert at_entry["stop"] is False
+
+    at_stop = alert_decisions(level, 42.47, {"entry": True})
+    assert at_stop["stop"] is True
+    assert at_stop["buy"] is False, "a stop must cancel any earlier buy alert"
+
+
+def test_direction_lock_holds_until_score_swing_and_days():
+    from src.services.plan_lock import lock_action
+
+    action, reason = lock_action("买入", "持有", 60, 55, days_held=1)
+    assert action == "买入"
+    assert "锁定" in reason
+
+    action, reason = lock_action("买入", "卖出", 60, 57, days_held=5)
+    assert action == "买入", "score swing below threshold must not flip"
+
+    action, reason = lock_action("买入", "卖出", 60, 52, days_held=5, min_swing=5)
+    assert action == "卖出" or "平局" in reason  # 60->52 swing=8 >=5
+
+
+def test_breakout_confirmation_requires_close_and_volume():
+    from src.services.plan_lock import breakout_confirmed
+
+    ok, reason = breakout_confirmed(101.2, 100, 1200, 1000)
+    assert ok is True, reason
+
+    ok, reason = breakout_confirmed(100.5, 100, 1200, 1000)
+    assert ok is False
+    assert "1%" in reason
+
+    ok, reason = breakout_confirmed(101.2, 100, 800, 1000)
+    assert ok is False
+    assert "量能" in reason
+
+
+def test_position_size_guard():
+    from src.services.plan_lock import position_size_guard
+
+    warnings = position_size_guard(10.0, 9.0, cash=1000, equity=10000)
+    assert warnings == []
+
+    warnings = position_size_guard(10.0, 9.0, cash=500, equity=10000)
+    assert any("一手" in w or "现金" in w for w in warnings)
+
+    warnings = position_size_guard(10.0, 9.0, cash=5000, equity=10000)
+    assert any("1%" in w for w in warnings)
+
+
+def test_action_lock_blocks_buy_during_cooldown():
+    from src.services.plan_lock import action_lock_blocks_buy
+
+    locks = {"600036": {"action": "卖出", "until": "2026-12-27"}}
+    assert action_lock_blocks_buy(locks, "600036", "2026-11-27") is True
+    assert action_lock_blocks_buy(locks, "600036", "2026-12-28") is False
+
+
+def test_display_advice_respects_action_lock():
+    from src.services.plan_lock import display_advice_with_lock
+
+    locks = {"600036": {"action": "买入", "until": "2026-11-30"}}
+    assert display_advice_with_lock("持有", locks, "600036", "2026-11-27") == "买入（锁定）"
+
+    locks2 = {"600036": {"action": "卖出", "until": "2026-12-27"}}
+    assert display_advice_with_lock("买入", locks2, "600036", "2026-11-27") == "卖出锁定（30日）"

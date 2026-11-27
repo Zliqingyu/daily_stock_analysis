@@ -24,6 +24,7 @@ sys.path.insert(0, str(HOME / "scripts"))
 
 LOG = HOME / "logs" / f"price_alert_{datetime.now():%Y%m%d}.log"
 STATE = os.path.expanduser("~/.price_alert_state.json")
+ACTION_LOCKS = HOME / "data" / "action_locks.json"
 LOCK_PATH = HOME / "data" / "plan_locks.json"
 DRY = "--dry" in sys.argv
 FORCE = "--force" in sys.argv
@@ -32,6 +33,10 @@ FORCE = "--force" in sys.argv
 def log(msg):
     with open(LOG, "a") as f:
         f.write(f"[{datetime.now():%H:%M:%S}] {msg}\n")
+
+
+def plus_days(day_text: str, days: int) -> str:
+    return (datetime.strptime(day_text, "%Y-%m-%d") + timedelta(days=days)).strftime("%Y-%m-%d")
 
 
 def in_trading_hours(now):
@@ -81,12 +86,16 @@ def tencent_quotes(codes):
 
 
 def portfolio():
-    """(持仓{sym:{qty,cost}}, 可用现金) — 直连PortfolioService, 不依赖9996 API"""
+    """(持仓{sym:{qty,cost}}, 可用现金) — 持仓来自PortfolioService, 现金来自事件重放"""
+    import sqlite3
+    from src.services.cash_ledger import compute_cash_from_db
     from src.services.portfolio_service import PortfolioService
     snap = PortfolioService().get_portfolio_snapshot(include_realtime=False)
-    held, cash = {}, 0.0
+    con = sqlite3.connect(f"file:{HOME / 'data' / 'stock_analysis.db'}?mode=ro", uri=True)
+    cash = compute_cash_from_db(con, account_id=1)
+    con.close()
+    held = {}
     for a in (snap.get("accounts") or []):
-        cash += (a.get("cash") or 0)
         for p in (a.get("positions") or []):
             if (p.get("quantity") or 0) > 0:
                 held[p["symbol"]] = {"qty": p.get("quantity") or 0, "cost": p.get("avg_cost") or 0}
@@ -96,7 +105,8 @@ def portfolio():
 def main():
     from next_day_plan import extract_levels
     from src.services.plan_lock import (
-        apply_locks_to_levels, load_locks, save_locks, validate_plan,
+        action_lock_blocks_buy, alert_decisions, apply_locks_to_levels,
+        load_locks, position_size_guard, save_locks, validate_plan,
     )
 
     now = datetime.now()
@@ -126,8 +136,13 @@ def main():
     quote_codes = {l["code"] for l in levels}
     quote_codes |= set(held)
     quotes = tencent_quotes(quote_codes)
+    equity = cash + sum(
+        held[sym]["qty"] * quotes[sym]["price"]
+        for sym in held if sym in quotes
+    )
 
     state = load_state()
+    action_locks = load_locks(str(ACTION_LOCKS))
     day = state.setdefault(today, {})
     if FORCE:
         for k in list(day):
@@ -144,30 +159,47 @@ def main():
         nm = f"{q.get('name')}({code})" if q.get("name") else f"{l.get('name')}({code})"
         held_qty = held.get(code, {}).get("qty")
 
-        # 回落买入位: 触达 = 可挂单买入
-        if l.get("entry", 0) > 0 and not st.get("entry") and px <= l["entry"]:
-            if held_qty:
-                qty_txt = f"已持仓 {held_qty:,}股, 加仓数量按你的资金计划执行"
-            elif l.get("stop", 0) > 0 and l["entry"] > l["stop"]:
-                budget = cash * 0.05
-                lots = int(budget / (l["entry"] - l["stop"]) // 100) * 100
-                cap = int(cash * 0.3 / l["entry"] // 100) * 100
-                lots = min(lots, cap) if cap else lots
-                qty_txt = f"风险预算建议 {lots}股" if lots >= 100 else "资金不足一手风险预算, 自行斟酌"
-            else:
-                qty_txt = "挂单买入"
-            triggers.append(
-                f"🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
-                f"   → 可挂单买入 ({qty_txt}; 计划止损 {l.get('stop', 0) or '—'} / 止盈 {l.get('tp', 0) or '—'})")
-            st["entry"] = True
+        dec = alert_decisions(l, px, st)
 
-        # 清仓止损位: 触达 = 计划止损
-        if l.get("stop", 0) > 0 and not st.get("stop") and px < l["stop"]:
+        # 止损优先：一旦触发，当天该码不再出买入提醒，并撤销先前提示。
+        if dec["stop"]:
             q_txt = f"持仓 {held_qty:,}股 — 按计划止损处理" if held_qty else "该信号作废, 勿接"
+            prior = "；今日买入位提醒作废" if st.get("entry") else ""
             triggers.append(
                 f"🔴 止损位触达 | {nm} 现价 {px:.2f} < 计划止损位 {l['stop']:.2f}\n"
-                f"   → {q_txt}")
+                f"   → {q_txt}{prior}")
             st["stop"] = True
+            action_locks[code] = {"action": "卖出", "until": plus_days(today, 30)}
+
+        # 回落买入位: 触达、赔率达标且不在卖出冷却期才提醒
+        if action_lock_blocks_buy(action_locks, code, today) and dec["buy"]:
+            log(f"方向锁定 {code}: 止损后30天冷却，抑制买入提醒")
+            st["suppressed_buy"] = True
+
+        if dec["buy"] and not st.get("stop") and not action_lock_blocks_buy(action_locks, code, today):
+            size_warnings = position_size_guard(l["entry"], l["stop"], cash, equity)
+            if size_warnings:
+                log(f"仓位拦截 {code}: {'; '.join(size_warnings)}")
+                st["suppressed_buy"] = True
+            else:
+                if held_qty:
+                    qty_txt = f"已持仓 {held_qty:,}股, 加仓数量按你的资金计划执行"
+                elif l.get("stop", 0) > 0 and l["entry"] > l["stop"]:
+                    budget = cash * 0.05
+                    lots = int(budget / (l["entry"] - l["stop"]) // 100) * 100
+                    cap = int(cash * 0.3 / l["entry"] // 100) * 100
+                    lots = min(lots, cap) if cap else lots
+                    qty_txt = f"风险预算建议 {lots}股" if lots >= 100 else "资金不足一手风险预算, 自行斟酌"
+                else:
+                    qty_txt = "挂单买入"
+                triggers.append(
+                    f"🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
+                    f"   → 可挂单买入 ({qty_txt}; 计划止损 {l.get('stop', 0) or '—'} / 止盈 {l.get('tp', 0) or '—'})")
+                st["entry"] = True
+                action_locks[code] = {"action": "买入", "until": plus_days(today, 3)}
+        elif dec["reason"] and not st.get("suppressed_buy") and l.get("entry", 0) > 0 and px <= l["entry"]:
+            log(f"买入提醒抑制 {code}: {dec['reason']}")
+            st["suppressed_buy"] = True
 
         # 全部止盈位: 触达 = 计划止盈
         if l.get("tp", 0) > 0 and not st.get("tp") and px >= l["tp"]:
@@ -189,6 +221,7 @@ def main():
         return 0
     body = "\n".join(f"- {t}" for t in triggers)
     log(f"触发 {len(triggers)} 条:\n" + body)
+    save_locks(str(ACTION_LOCKS), action_locks)
     save_state(state)
     try:
         from src.config import Config

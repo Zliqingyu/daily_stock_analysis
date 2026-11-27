@@ -1,0 +1,81 @@
+def test_trading_assistant_prompts_include_three_modules_and_guardrails():
+    from scripts.trading_assistant import build_trading_assistant_prompts
+
+    portfolio = {
+        "positions": [
+            {"symbol": "600036", "quantity": 200, "avg_cost": 43.28,
+             "last_price": 42.31, "market_value_base": 8462.0},
+        ],
+        "cash": 759.11,
+    }
+    trades = [
+        {"symbol": "600036", "trade_date": "2026-11-20", "side": "BUY",
+         "quantity": 200, "price": 43.28},
+        {"symbol": "600036", "trade_date": "2026-11-26", "side": "SELL",
+         "quantity": 200, "price": 42.50},
+    ]
+    text = build_trading_assistant_prompts(portfolio, trades, "2026-11-27")
+
+    assert "持仓风控经理" in text
+    assert "交易复盘分析器" in text
+    assert "每日交易计划" in text
+    assert "600036" in text
+    assert "759.11" in text
+    for guard in ("假突破", "假下单", "当天买入又卖出"):
+        assert guard in text
+
+
+def test_load_portfolio_uses_total_cash_field(monkeypatch):
+    import scripts.trading_assistant as ta
+
+    class DummyPS:
+        def get_portfolio_snapshot(self, include_realtime=False):
+            return {"accounts": [{"total_cash": 759.11, "positions": [
+                {"symbol": "600036", "quantity": 200, "avg_cost": 43.28,
+                 "last_price": 42.31, "market_value_base": 8462.0}]}]}
+
+    monkeypatch.setattr("src.services.portfolio_service.PortfolioService", DummyPS)
+    monkeypatch.setattr("src.services.cash_ledger.compute_cash_from_db", lambda con, account_id=1: 759.11)
+    portfolio = ta.load_portfolio()
+    assert portfolio["cash"] == 759.11
+    assert portfolio["positions"][0]["symbol"] == "600036"
+
+
+def test_digest_extracts_only_order_lists():
+    from scripts.send_digest_email import extract_digest_from_report
+
+    report = """# 📋 挂单清单
+
+**卖出保护单**
+- 招行：条件卖单 42.5
+
+**买入计划**
+- 建行：买入 12.55
+
+---
+# 🎯 2026-11-27 决策仪表盘
+
+很长很长的基本面分析...
+"""
+    digest = extract_digest_from_report(report)
+    assert "挂单清单" in digest
+    assert "卖出保护单" in digest
+    assert "买入计划" in digest
+    assert "决策仪表盘" not in digest
+    assert "基本面分析" not in digest
+
+
+def test_digest_falls_back_to_summary_when_no_order_block():
+    from scripts.send_digest_email import extract_digest_from_report
+
+    report = """# 🎯 决策仪表盘
+
+## 📊 分析结果摘要
+🟢 建行：买入 12.55
+
+## 🟢 建设银行
+长篇分析...
+"""
+    digest = extract_digest_from_report(report)
+    assert "分析结果摘要" in digest
+    assert "长篇分析" not in digest

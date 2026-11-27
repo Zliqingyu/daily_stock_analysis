@@ -55,6 +55,7 @@ from src.schemas.decision_action import (
     display_operation_advice_for_result,
 )
 from bot.models import BotMessage
+from src.services.plan_lock import display_advice_with_lock, load_locks
 from src.utils.sanitize import sanitize_diagnostic_text
 from src.utils.data_processing import (
     signal_attribution_has_content,
@@ -1128,9 +1129,14 @@ class NotificationService(
         result: AnalysisResult,
         report_language: Optional[str] = None,
     ) -> str:
-        return display_operation_advice_for_result(
+        advice = display_operation_advice_for_result(
             result,
             report_language=report_language or self._get_report_language(result),
+        )
+        locks = load_locks(os.path.expanduser("~/dsa/data/action_locks.json"))
+        return display_advice_with_lock(
+            advice, locks, str(getattr(result, "code", "") or ""),
+            datetime.now().strftime("%Y-%m-%d"),
         )
 
     def _count_display_decisions(
@@ -3354,6 +3360,11 @@ class NotificationBuilder:
             display_advice = display_operation_advice_for_result(
                 r,
                 report_language=report_language,
+            )
+            _locks = load_locks(os.path.expanduser("~/dsa/data/action_locks.json"))
+            display_advice = display_advice_with_lock(
+                display_advice, _locks, str(getattr(r, "code", "") or ""),
+                datetime.now().strftime("%Y-%m-%d"),
             )
             signal_text, emoji, _ = get_signal_level(
                 signal_action or display_advice,
