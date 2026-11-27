@@ -23,6 +23,32 @@ def test_load_bars_drops_nonpositive_qfq_prices(monkeypatch):
     assert out.index[0] == pd.Timestamp("2021-01-04")
 
 
+def test_trade_cost_min_commission_and_stamp_duty():
+    date = pd.Timestamp("2025-01-02")
+    # 177 yuan notional: 0.1% would be 0.18, but real commission is 5.
+    assert tbr.trade_cost(177, date, is_sell=False) == 5.0
+    sell = tbr.trade_cost(177, date, is_sell=True)
+    assert np.isclose(sell, 5.0 + 177 * 0.0005)
+    old = tbr.trade_cost(10_000, pd.Timestamp("2022-01-02"), is_sell=True)
+    assert np.isclose(old, 10.0 + 10.0)
+
+
+def test_load_bars_routes_stock_codes_to_stock_api(monkeypatch):
+    called = {}
+    raw = pd.DataFrame({
+        "日期": ["2021-01-04"], "开盘": [10.0], "收盘": [10.0],
+        "最高": [10.0], "最低": [10.0], "成交量": [100],
+    })
+    monkeypatch.setattr(tbr.ak, "stock_zh_a_hist",
+                        lambda **kwargs: (called.setdefault("stock", kwargs["symbol"]), raw.copy())[1])
+    monkeypatch.setattr(tbr.ak, "fund_etf_hist_em",
+                        lambda **kwargs: (called.setdefault("fund", kwargs["symbol"]), raw.copy())[1])
+    tbr.load_bars("600036", "20210101", "20210105")
+    tbr.load_bars("161116", "20210101", "20210105")
+    assert called["stock"] == "600036"
+    assert called["fund"] == "161116"
+
+
 def test_macd_signal_rising_and_flat():
     rising = _frame()
     sig = tbr.macd_signal(rising["close"], 26, 52, 5)
@@ -60,12 +86,12 @@ def test_build_rotation_weights_and_no_lookahead(monkeypatch):
     frames = {c: _frame(trend=0.01 if c.startswith("6") else 0.0)
               for c in ["600001", "600002", "000001", "000002"]}
     monkeypatch.setattr(tbr, "load_bars",
-                        lambda code, start, end: frames[code].copy())
+                        lambda code, start, end, **kwargs: frames[code].copy())
     panel = tbr.build_rotation(["600001", "600002"], ["000001", "000002"],
                                "20210101", "20210131", 26, 52, 5, 0.001)
     assert (panel["tech_weight"] + panel["bank_weight"] == 1.0).all()
     assert panel["tech_weight"].between(0, 1).all()
-    expected = (panel["tech_weight"] * panel["tech_net"]
+    expected = (panel["tech_net"]
                 + panel["bank_weight"] * panel["bank_net"]
                 - 0.001 * (panel["tech_weight"].diff().abs()
                            + panel["bank_weight"].diff().abs()).fillna(0.0))

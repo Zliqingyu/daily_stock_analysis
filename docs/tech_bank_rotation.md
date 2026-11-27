@@ -33,6 +33,20 @@ python scripts/tech_bank_rotation.py --start 20160101 --capital 100000 --lot-siz
 
 该模式按 100 股整数倍下单、买不起就少买、剩余留现金、不加杠杆，输出 `finite full/train/test` 三档年化与期末现金。
 
+## 费用与数据口径
+
+- 有限资金模式默认按 A 股真实费用：佣金 `max(5 元, 成交额 × 0.1%)` 双边，卖出印花税 2023-08-28 前 0.1%、之后 0.05%。
+- `--adjust ''` 使用未复权价，适合严格的 point-in-time 回测；默认 `qfq` 含未来分红/拆分因子，只适合粗略研究。
+- 分数仓位模式中的 `tech_net` 已经是按 `1/N` 加权后的篮内收益，不再乘 `tech_weight`，避免重复缩放。
+
+## 低换手现实版
+
+`scripts/rotation_lowfreq_backtest.py` 加入月度/周度调仓、最小偏离阈值和最多持仓数，默认月度、5% 阈值、最多 10 只、原始价、真实费用：
+
+```bash
+python scripts/rotation_lowfreq_backtest.py --adjust '' --freq M --threshold 0.05 --max-pos 10
+```
+
 ## 每日目标仓位提示
 
 `scripts/rotation_plan.py` 用同一规则按最新收盘生成次日开盘的目标仓位，只输出建议，不下单：
