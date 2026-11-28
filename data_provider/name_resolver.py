@@ -35,7 +35,12 @@ def _save_cache(cache):
 
 
 def _prefix(code):
-    return "sh" if code and code[0] in "569" else "sz"
+    c = str(code or "")
+    if c.startswith(("4", "8")):
+        return "bj"
+    if c.startswith(("11", "12", "13", "5", "6", "9")):
+        return "sh"
+    return "sz"
 
 
 def _from_tencent(codes):

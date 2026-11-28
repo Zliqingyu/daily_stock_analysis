@@ -68,15 +68,14 @@ python scripts/rotation_lowfreq_backtest.py --vol-target --target-vol 0.15
 
 ## 每日目标仓位提示
 
-`scripts/rotation_plan.py` 用同一规则按最新收盘生成次日开盘的目标仓位，只输出建议，不下单：
+`scripts/rotation_orders.py` 生成目标仓位与整数股目标，`scripts/unified_plan.py` 据此生成执行清单；邮件和执行/触价只读这两份文件：
 
 ```bash
-python scripts/rotation_plan.py --capital 100000
-python scripts/rotation_plan.py --as-of 2026-11-27 --json-out data/rotation_plan.json
 python scripts/rotation_orders.py --force-rebalance   # 手动触发一次可执行调仓，不必等月末
+python scripts/unified_plan.py                        # 让执行清单立刻同步手动调仓
 ```
 
-输出包含科技腿权重、在场/空仓标的、银行腿等权目标、整数股目标股数及估算剩余现金。目标股数按**信号日开盘价**整手化，表格参考价显示最新收盘价，实际按下一交易日开盘成交，存在一天口径差。
+输出包含科技腿权重、在场/空仓标的、银行腿等权目标、整数股目标股数及估算剩余现金。目标股数按**信号日收盘价**整手化，实际按下一交易日开盘成交，存在一天口径差。
 
 ## 一体化执行清单
 

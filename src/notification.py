@@ -1352,7 +1352,7 @@ class NotificationService(
                         f"- {disp}：均线清仓单(R4)——收盘 {ma_info['px']:.2f} 已破 MA10 {ma_info['ma10']:.2f}，"
                         f"明日开盘集合竞价 卖出全部 {qty} 股（有效期1个交易日）")
                     continue
-                if ma_info and ma_info.get("status") == "break5":
+                if ma_info and ma_info.get("status") == "break5" and qty >= 200:
                     half = max(int(qty // 2 // 100) * 100, 100)
                     trig = round(ma_info["ma10"] * 0.998, 2)
                     sell_lines.append(

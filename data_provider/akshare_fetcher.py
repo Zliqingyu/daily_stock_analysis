@@ -1888,11 +1888,15 @@ class AkshareFetcher(BaseFetcher):
 
             # C. 精确比对：优先用数据源自带的涨跌幅（已按除权参考价计算）
             if current_price > 0:
-                if pct is not None:
-                    if pct >= ratio * 100 - 0.1:
+                # Limit detection uses rounded limit prices; pct only guards
+                # ex-right/new-listing rows whose percent is outside the rule.
+                sane_pct = pct is None or abs(pct) <= ratio * 100 + 2
+                if sane_pct:
+                    if abs(current_price - limit_up_price) <= limit_up_price_Tolerance:
                         limit_up_count += 1
-                    elif pct <= -ratio * 100 + 0.1:
+                    if abs(current_price - limit_down_price) <= limit_down_price_Tolerance:
                         limit_down_count += 1
+                if pct is not None:
                     if pct > 0:
                         up_count += 1
                     elif pct < 0:
@@ -1900,12 +1904,6 @@ class AkshareFetcher(BaseFetcher):
                     else:
                         flat_count += 1
                 else:
-                    is_limit_up = abs(current_price - limit_up_price) <= limit_up_price_Tolerance
-                    is_limit_down = abs(current_price - limit_down_price) <= limit_down_price_Tolerance
-                    if is_limit_up:
-                        limit_up_count += 1
-                    if is_limit_down:
-                        limit_down_count += 1
                     if current_price > pre_close:
                         up_count += 1
                     elif current_price < pre_close:

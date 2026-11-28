@@ -122,7 +122,7 @@ def mail(review, errs):
     import subprocess
     first = errs[0][:80] if errs else ""
     subprocess.run([f"{HOME}/dsa/.venv/bin/python",
-                    f"{HOME}/pi-feishu-bridge/feishu_send.py",
+                    f"{HOME}/pi-plugins/feishu_send.py",
                     f"⚠ ats 引擎错误审查\n{first}\n----------\n{review}"],
                    timeout=30, capture_output=True)
 

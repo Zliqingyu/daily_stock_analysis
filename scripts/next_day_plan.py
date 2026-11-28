@@ -177,9 +177,10 @@ def build_plan(report_path=""):
         mid = (q["price"] + q["prev_close"]) / 2  # 预测开盘中枢
         rating, why = classify_fill(lvl["entry"], mid)
         spacing = (lvl["entry"] - lvl["stop"]) / lvl["entry"] * 100
+        tp_missing = not lvl.get("tp")
         rr = (lvl["tp"] - lvl["entry"]) / (lvl["entry"] - lvl["stop"]) if lvl["tp"] > lvl["entry"] > lvl["stop"] else 0
         ok_spacing = spacing >= MIN_SPACING_PCT
-        ok_rr = rr == 0 or rr >= 1.3
+        ok_rr = (tp_missing or rr >= 1.3) and not (lvl["tp"] and lvl["tp"] <= lvl["entry"])
         verdict = "可挂" if (rating.startswith("✓") and ok_spacing and ok_rr) else "不挂"
         any_order = True
         notes = []

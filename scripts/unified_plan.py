@@ -12,7 +12,7 @@ import argparse
 import json
 import sqlite3
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -66,7 +66,7 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         (int(holdings.get(c, {}).get("qty", 0)) - int(t)) * float(holdings.get(c, {}).get("price") or 0)
         for c, t in targets.items()
         if int(holdings.get(c, {}).get("qty", 0)) > int(t)
-        and should_trade(float(target_values.get(c, 0)),
+        and should_trade(float(target_values.get(c, int(t) * float(holdings.get(c, {}).get("price") or 0))),
                          int(holdings.get(c, {}).get("qty", 0)) * float(holdings.get(c, {}).get("price") or 0),
                          equity, threshold)) * 0.99
     available_cash = cash + pending_sell_cash
@@ -91,9 +91,13 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                 continue
             action, qty, trigger, basis = "持仓保护", held, "持仓保护", "轮动外持仓只做保护" if outside else "非调仓日只做保护"
         elif rebalance and delta < 0:
-            if ideal and not should_trade(ideal, held * val_px, equity, threshold):
-                continue
-            action, qty, trigger, basis = "卖出", -delta, "次日开盘价执行", "月度轮动目标减仓"
+            if not should_trade(ideal, held * val_px, equity, threshold):
+                if held and (stop or tp):
+                    action, qty, trigger, basis = "持仓保护", held, "持仓保护", "低于阈值，保留止损止盈"
+                else:
+                    continue
+            else:
+                action, qty, trigger, basis = "卖出", -delta, "次日开盘价执行", "月度轮动目标减仓"
         elif rebalance and delta > 0:
             if ideal and not should_trade(ideal, held * val_px, equity, threshold):
                 continue
@@ -158,6 +162,14 @@ def main():
         print("no rotation plan, skip")
         return 1
     plan = json.loads(rot_path.read_text(encoding="utf-8"))
+    try:
+        as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+        if (date.today() - as_of).days > 4:
+            print(f"rotation plan stale as_of={plan['as_of']}, skip")
+            return 1
+    except Exception:
+        print("rotation plan as_of invalid, skip")
+        return 1
     report = latest_report()
     levels = extract_levels(str(report)) if report else []
     cash, holdings = load_account()

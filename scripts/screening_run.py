@@ -13,7 +13,7 @@
   ② 板块倾斜 SCREENING_SECTOR_TILT=true — 领涨板块内候选优先
   ③ 不可交易板块过滤 — 默认剔除创业板/科创板/北交所 (SCREENING_ALLOW_BOARDS=chinext,star,bj 放行)
   ④ 写 data/alpha_latest_picks.txt 供次日早盘工作流
-推送: pi-feishu-bridge/feishu_send.py
+推送: pi-plugins/feishu_send.py
 cron: 平日 08:50 (晨报+轮动卡之后)
 """
 
@@ -35,7 +35,7 @@ STRATEGY_ALIASES = {
     "value": "quality_value",
 }
 DEFAULT_STRATEGY = "momentum_quality"
-FEISHU_SENDER = Path.home() / "pi-feishu-bridge" / "feishu_send.py"
+FEISHU_SENDER = Path.home() / "pi-plugins" / "feishu_send.py"
 PICKS_PATH = ROOT / "data" / "alpha_latest_picks.txt"
 
 

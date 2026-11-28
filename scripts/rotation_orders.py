@@ -84,7 +84,7 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
 
     target_shares = {}
     for code, value in values.items():
-        px = op[code].iloc[i]
+        px = float(cl[code].iloc[i])
         target_shares[code] = int(value // (px * lot)) * lot if px > 0 else 0
     cash_w = 1 - sum(values.values()) / capital if capital else 0.0
     today = op.index[i]

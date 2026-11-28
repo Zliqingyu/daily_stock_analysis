@@ -50,18 +50,23 @@ timeout 600 python scripts/rotation_orders.py >> "$LOG" 2>&1
 ROT_EXIT=$?
 echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
 if [ "$ROT_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
-python scripts/unified_plan.py >> "$LOG" 2>&1
+timeout 600 python scripts/unified_plan.py >> "$LOG" 2>&1
 UNIFIED_EXIT=$?
 echo "[$(date +%T)] unified plan exit $UNIFIED_EXIT" >> "$LOG"
 if [ "$UNIFIED_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA一体化执行清单生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA一体化执行清单生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
-python scripts/trading_assistant.py >> "$LOG" 2>&1
-python scripts/send_digest_email.py >> "$LOG" 2>&1
+timeout 300 python scripts/trading_assistant.py >> "$LOG" 2>&1
+ASSISTANT_EXIT=$?
+echo "[$(date +%T)] trading assistant exit $ASSISTANT_EXIT" >> "$LOG"
+if [ "$ASSISTANT_EXIT" -ne 0 ]; then
+  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA交易助手生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
+timeout 300 python scripts/send_digest_email.py >> "$LOG" 2>&1
 DIGEST_EXIT=$?
 echo "[$(date +%T)] digest email exit $DIGEST_EXIT" >> "$LOG"
 if [ "$DIGEST_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA晚报发送失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA晚报发送失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi

@@ -7,7 +7,7 @@
       现任持仓有 2% 缓冲带防反复横跳; 信号日次日收盘成交。
 
 数据: 走 DataFetcherManager 全链 (efinance→akshare→hithink→pytdx...)
-推送: pi-feishu-bridge/feishu_send.py (与晨报 watchdog 同通道)
+推送: pi-plugins/feishu_send.py (与晨报 watchdog 同通道)
 cron: 08:37 由 scripts/morning_briefing.sh 兜底调用 (失败不阻塞主报)
 """
 
@@ -43,7 +43,7 @@ PARAMS_LOOKBACK = 60
 PARAMS_TOP_N = 1
 PARAMS_BUFFER = 2.0
 
-FEISHU_SENDER = Path.home() / "pi-feishu-bridge" / "feishu_send.py"
+FEISHU_SENDER = Path.home() / "pi-plugins" / "feishu_send.py"
 
 
 def fetch_closes(manager) -> dict[str, "pd.Series"]:

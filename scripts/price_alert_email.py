@@ -198,7 +198,8 @@ def main():
     locks = load_locks(str(LOCK_PATH))
     before = {l["code"]: (l.get("stop"), l.get("tp")) for l in levels}
     levels, locks = apply_locks_to_levels(levels, locks)
-    save_locks(str(LOCK_PATH), locks)
+    if not DRY:
+        save_locks(str(LOCK_PATH), locks)
     for l in levels:
         old = before.get(l["code"])
         if old and old != (l.get("stop"), l.get("tp")):
@@ -268,7 +269,8 @@ def main():
             log(f"方向锁定 {code}: 止损后30天冷却，抑制买入提醒")
             st["suppressed_buy"] = True
 
-        if dec["buy"] and not st.get("stop") and not action_lock_blocks_buy(action_locks, code, today):
+        if (dec["buy"] and l.get("unified_action", "") in ("", "买入")
+                and not st.get("stop") and not action_lock_blocks_buy(action_locks, code, today)):
             size_warnings = position_size_guard(l["entry"], l["stop"], cash, equity)
             if size_warnings:
                 log(f"仓位拦截 {code}: {'; '.join(size_warnings)}")
@@ -280,7 +282,7 @@ def main():
                     budget = cash * 0.05
                     lots = int(budget / (l["entry"] - l["stop"]) // 100) * 100
                     cap = int(cash * 0.3 / l["entry"] // 100) * 100
-                    lots = min(lots, cap) if cap else lots
+                    lots = min(lots, cap)
                     qty_txt = f"风险预算建议 {lots}股" if lots >= 100 else "资金不足一手风险预算, 自行斟酌"
                 else:
                     qty_txt = "挂单买入"

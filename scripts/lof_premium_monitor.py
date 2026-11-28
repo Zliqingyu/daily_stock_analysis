@@ -83,7 +83,7 @@ def price(codes):
 
 def feishu(msg):
     import subprocess
-    subprocess.run([f"{HOME}/dsa/.venv/bin/python", f"{HOME}/pi-feishu-bridge/feishu_send.py", msg],
+    subprocess.run([f"{HOME}/dsa/.venv/bin/python", f"{HOME}/pi-plugins/feishu_send.py", msg],
                    timeout=30, capture_output=True)
 
 def main():

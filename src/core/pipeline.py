@@ -1822,6 +1822,10 @@ class StockAnalysisPipeline:
         positions = data.get("positions") if isinstance(data.get("positions"), dict) else {}
         digits = "".join(ch for ch in str(code) if ch.isdigit())
         pos = positions.get(digits) or positions.get(str(code))
+        if not pos:
+            flat_symbol = "".join(ch for ch in str(data.get("symbol") or "") if ch.isdigit())
+            if data.get("quantity") and flat_symbol == digits:
+                pos = data
         if pos:
             out = dict(pos)
             out["held"] = True
