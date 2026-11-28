@@ -94,22 +94,23 @@ def build_plan(rotation, levels, cash, holdings, max_actions=12):
 
 def render_markdown(plan, actions):
     lines = [
-        "## ✅ 今日执行清单",
-        f"- 基准日期：{plan.get('as_of', '')} 收盘",
-        f"- 状态：**{'月度调仓日' if plan.get('is_rebalance_day') else '非调仓日，仅持仓保护'}**"
+        "## 📊 今日执行清单",
+        "",
+        f"状态：{'月度调仓日' if plan.get('is_rebalance_day') else '非调仓日，仅持仓保护'}"
         + ("（手动触发）" if plan.get("manual_rebalance") else ""),
-        f"- 组合目标：科技 {plan.get('tech_weight', 0):.1%} / 银行 {plan.get('bank_weight', 0):.1%} / "
+        f"组合目标：科技 {plan.get('tech_weight', 0):.1%} / 银行 {plan.get('bank_weight', 0):.1%} / "
         f"国债 {plan.get('bond_weight', 0):.1%} / 现金 {plan.get('cash_weight', 0):.1%}",
         "",
-        "| 代码 | 名称 | 动作 | 股数 | 触发价 | 止损 | 止盈 | 依据 | 作废条件 |",
-        "|---|---|---|---:|---|---|---|---|---|",
     ]
     if not actions:
-        lines.append("| — | — | 无执行动作 | — | — | — | — | 目标与持仓一致或点位不合格 | — |")
+        lines.append("今日无执行动作")
     for a in actions:
+        emoji = {"买入": "🟢", "卖出": "🔴", "减仓": "🔴"}.get(a["action"], "🟡")
+        name = a.get("name") or a["code"]
         lines.append(
-            f"| {a['code']} | {a['name']} | {a['action']} | {a['quantity']} | {a['trigger']} | "
-            f"{a['stop'] or '—'} | {a['take_profit'] or '—'} | {a['basis']} | {a['invalid_if']} |")
+            f"{emoji} **{name}({a['code']})**: {a['action']} | {a['quantity']}股 | "
+            f"触发价 {a['trigger']} | 止损 {a['stop'] or '—'} | 止盈 {a['take_profit'] or '—'} | "
+            f"{a['basis']}")
     return "\n".join(lines)
 
 

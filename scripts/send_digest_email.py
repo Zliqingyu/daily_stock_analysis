@@ -72,7 +72,7 @@ def prepend_rotation_orders(body: str) -> str:
 
 
 def integrate_unified_plan(body: str) -> str:
-    """Replace the duplicated summary with one execution table in the dashboard."""
+    """Insert the copy-friendly execution list into the dashboard, keep the summary."""
     path = HOME / "data" / "unified_plan.md"
     meta = HOME / "data" / "unified_plan.json"
     if not path.exists():
@@ -88,23 +88,14 @@ def integrate_unified_plan(body: str) -> str:
             return body
     section = path.read_text(encoding="utf-8", errors="replace").strip()
     lines = body.splitlines()
-    # Drop the old duplicated decision list.
-    for idx, line in enumerate(lines):
-        if "分析结果摘要" in line:
-            end = idx + 1
-            while end < len(lines) and not lines[end].startswith("## "):
-                end += 1
-            del lines[idx:end]
-            break
     insert_at = None
     for idx, line in enumerate(lines):
         if line.startswith("# 🎯"):
             insert_at = idx + 1
             break
     if insert_at is None:
-        lines = [section] + lines
-    else:
-        lines[insert_at:insert_at] = ["", section]
+        return section + "\n\n" + body
+    lines[insert_at:insert_at] = ["", section]
     return "\n".join(lines)
 
 

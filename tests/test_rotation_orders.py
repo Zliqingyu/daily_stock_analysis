@@ -23,7 +23,8 @@ def test_unified_plan_is_integrated_into_dashboard(tmp_path, monkeypatch):
     monkeypatch.setattr(sd, "HOME", tmp_path)
     out = sd.integrate_unified_plan("# 🎯 2026-11-28 决策仪表盘\n\n## 📊 分析结果摘要\n正文")
     assert "今日执行清单" in out
-    assert "分析结果摘要" not in out
+    assert "| 600036 | 买入 | 100 |" in out
+    assert "分析结果摘要" in out
 
 
 def test_append_rotation_orders_missing_file(tmp_path, monkeypatch):
