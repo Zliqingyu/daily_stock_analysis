@@ -46,5 +46,7 @@ timeout 3300 python scripts/alphasift_screen_and_analyze.py >> "$LOG" 2>&1
 echo "[$(date +%T)] alphasift exit $?" >> "$LOG"
 # 第四轮: 交易助手 prompt + 精简邮件（只发挂单清单/摘要）
 python scripts/trading_assistant.py >> "$LOG" 2>&1
+python scripts/rotation_orders.py >> "$LOG" 2>&1
+echo "[$(date +%T)] rotation orders exit $?" >> "$LOG"
 python scripts/send_digest_email.py >> "$LOG" 2>&1
 echo "[$(date +%T)] digest email exit $?" >> "$LOG"

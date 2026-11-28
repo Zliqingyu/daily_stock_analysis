@@ -88,6 +88,25 @@ def test_vol_target_caps_tech_exposure():
     assert trades_vt == 0
 
 
+def test_vt_residual_routes_to_bond_when_available():
+    op, raw, qfq = _panel(n=60)
+    op["C"] = op["A"] / 10
+    raw["C"] = raw["A"] / 10
+    qfq["C"] = qfq["A"] / 10
+    _, _ = rlb.simulate(op, raw, qfq, ["A"], [], 100_000, 100,
+                           0.05, 3, "W", start=op.index[40],
+                           target_vol=1e-6, residual_to_bond=True)
+    # Bond leg only works with the real 511260 code present.
+    op2, raw2, qfq2 = op.copy(), raw.copy(), qfq.copy()
+    op2[rlb.BOND_CODE] = op["A"] / 10
+    raw2[rlb.BOND_CODE] = raw["A"] / 10
+    qfq2[rlb.BOND_CODE] = qfq["A"] / 10
+    _, trades = rlb.simulate(op2, raw2, qfq2, ["A"], [], 100_000, 100,
+                             0.05, 3, "W", start=op2.index[40],
+                             target_vol=1e-6, residual_to_bond=True)
+    assert trades >= 1
+
+
 def test_missing_close_forward_filled_not_zero():
     op, raw, qfq = _panel(n=60)
     cl = raw.copy()

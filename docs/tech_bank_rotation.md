@@ -64,7 +64,7 @@ python scripts/rotation_lowfreq_backtest.py --vol-target              # VT22
 python scripts/rotation_lowfreq_backtest.py --vol-target --target-vol 0.15
 ```
 
-参考（2021-01-01 ~ 2026-11-27，5 万本金，默认标的，月度调仓）：baseline CAGR 17.27% / 最大回撤 -23.47% / 626 笔；VT22 CAGR 18.84% / 最大回撤 -13.66% / 542 笔。
+当前主策略默认：月度调仓、目标波动 0.22、单票上限 12%，VT 缩出的资金转入 511260 国债 ETF（基金免印花税）。参考（2021-01-01 ~ 2026-11-27，5 万本金）：CAGR 18.54% / 最大回撤 -13.15% / 560 笔。旧版“残差留现金 + 上限 10”为 18.84% / -13.66% / 542 笔，仍可用 `--max-pos 10 --cash-residual` 复跑。
 
 ## 每日目标仓位提示
 
@@ -76,6 +76,12 @@ python scripts/rotation_plan.py --as-of 2026-11-27 --json-out data/rotation_plan
 ```
 
 输出包含科技腿权重、在场/空仓标的、银行腿等权目标、整数股目标股数及估算剩余现金。股数按最新收盘价估算，实际成交价是下一交易日开盘价，会有偏差。
+
+## 每日挂单清单接入
+
+`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 在发送 digest 前调用它，`send_digest_email.py` 把这段追加到每晚邮件中，邮件数量不变。
+
+每月第一个交易日该段标注为「月度调仓日」，其它交易日标注为「非调仓日，仅观察，不动作」。原策略文件已备份在 `backup/pre_rotation/`，标签 `pre-rotation-strategy` 指向迁移前提交。
 
 ## 注意事项
 

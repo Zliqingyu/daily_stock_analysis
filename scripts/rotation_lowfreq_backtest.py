@@ -27,6 +27,7 @@ DEFAULT_BANK = ["601166", "600036", "000001", "601288", "600028", "601857",
 WARMUP_DAYS = 180
 VOL_WINDOW = 20
 ANNUALIZATION = 252
+BOND_CODE = "511260"
 
 
 def should_trade(target_value, current_value, equity, threshold):
@@ -70,7 +71,7 @@ def build_panel(codes, start, end):
 
 
 def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
-             freq, start=None, target_vol=None):
+             freq, start=None, target_vol=None, residual_to_bond=True):
     """Integer-lot, real-fee simulation.
 
     Executes at raw opens (real cash, 100-share lots) and marks equity with
@@ -121,7 +122,10 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
             scale = 1.0
             if target_vol is not None:
                 scale = vol_scale(realized_vol.iloc[j], target_vol)
-            bank_slots = max(0, min(len(bank), max_pos - len(on)))
+            bond_w = tech_w * (1 - scale) if residual_to_bond else 0.0
+            if residual_to_bond and bond_w > 0 and BOND_CODE not in op.columns:
+                bond_w = 0.0  # caller did not provide the bond leg; keep as cash
+            bank_slots = max(0, min(len(bank), max_pos - len(on) - (1 if bond_w > 0 else 0)))
             bank_pick = sorted(bank, key=lambda c: mom[c].iloc[j],
                                reverse=True)[:bank_slots]
             target = {c: 0.0 for c in op.columns}
@@ -129,6 +133,8 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
                 target[c] = equity * tech_w * scale / len(on)
             for c in bank_pick:
                 target[c] = equity * (1 - tech_w) / len(bank_pick)
+            if bond_w > 0:
+                target[BOND_CODE] = equity * bond_w
 
             wants = {}
             for c in op.columns:
@@ -140,7 +146,8 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
                 if wants[c] < shares[c] and should_trade(
                         target[c], shares[c] * px, equity, threshold):
                     delta = wants[c] - shares[c]
-                    fee = trade_cost(abs(delta) * px, date, True)
+                    fee = trade_cost(abs(delta) * px, date, True,
+                                     stamp_exempt=(c == BOND_CODE))
                     cash -= delta * px + fee
                     shares[c] = wants[c]
                     trades += 1
@@ -152,11 +159,13 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
                     continue
                 # Cap buys by available cash so the account stays solvent.
                 while delta > 0 and delta * px + trade_cost(
-                        delta * px, date, False) > cash:
+                        delta * px, date, False,
+                        stamp_exempt=(c == BOND_CODE)) > cash:
                     delta -= lot
                 if delta <= 0:
                     continue
-                fee = trade_cost(delta * px, date, False)
+                fee = trade_cost(delta * px, date, False,
+                                 stamp_exempt=(c == BOND_CODE))
                 cash -= delta * px + fee
                 shares[c] += delta
                 trades += 1
@@ -181,13 +190,15 @@ def main():
     p.add_argument("--capital", type=float, default=50_000)
     p.add_argument("--lot", type=int, default=100)
     p.add_argument("--threshold", type=float, default=0.05)
-    p.add_argument("--max-pos", type=int, default=10)
+    p.add_argument("--max-pos", type=int, default=12)
     p.add_argument("--freq", choices=["M", "W"], default="M")
-    p.add_argument("--vol-target", action="store_true",
-                   help="scale the tech sleeve by min(1, target vol / realized "
-                        "20d vol); the scaled-down part stays in cash")
+    p.add_argument("--no-vol-target", dest="vol_target", action="store_false",
+                   default=True, help="disable the volatility-target overlay")
     p.add_argument("--target-vol", type=float, default=0.22,
-                   help="annualized target volatility for --vol-target")
+                   help="annualized target volatility")
+    p.add_argument("--cash-residual", dest="residual_to_bond", action="store_false",
+                   default=True, help="leave the VT-scaled residual in cash "
+                                      "instead of routing it to 511260")
     p.add_argument("--start", default="20210101")
     p.add_argument("--end", default="20261127")
     p.add_argument("--json-out", default="")
@@ -195,14 +206,17 @@ def main():
 
     tech = [c.strip() for c in args.tech.split(",") if c.strip()]
     bank = [c.strip() for c in args.bank.split(",") if c.strip()]
-    op, cl, cl_qfq = build_panel(tech + bank, args.start, args.end)
+    panel_codes = list(dict.fromkeys(tech + bank + ([BOND_CODE] if args.residual_to_bond else [])))
+    op, cl, cl_qfq = build_panel(panel_codes, args.start, args.end)
     eq, trades = simulate(op, cl, cl_qfq, tech, bank, args.capital, args.lot,
                           args.threshold, args.max_pos, args.freq,
                           start=args.start,
-                          target_vol=args.target_vol if args.vol_target else None)
+                          target_vol=args.target_vol if args.vol_target else None,
+                          residual_to_bond=args.residual_to_bond)
     summary = summarize(eq, args.capital)
     summary["trades"] = trades
     summary["vol_target"] = args.target_vol if args.vol_target else None
+    summary["residual_to_bond"] = args.residual_to_bond
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.json_out:
         Path(args.json_out).write_text(

@@ -39,11 +39,16 @@ def load_bars(code: str, start: str, end: str, adjust: str = "qfq") -> pd.DataFr
 
 
 def trade_cost(value: float, date, is_sell: bool, rate: float = 0.001,
-               min_commission: float = MIN_COMMISSION) -> float:
-    """A-share commission (min 5 yuan) plus stamp duty on sells."""
+               min_commission: float = MIN_COMMISSION,
+               stamp_exempt: bool = False) -> float:
+    """A-share commission (min 5 yuan) plus stamp duty on sells.
+
+    ETFs and LOFs are stamp-duty exempt; A-share stocks are not.
+    """
     commission = max(min_commission, abs(value) * rate)
     stamp_rate = 0.001 if pd.Timestamp(date) < STAMP_CHANGE else 0.0005
-    return commission + (abs(value) * stamp_rate if is_sell else 0.0)
+    stamp = 0.0 if stamp_exempt or not is_sell else abs(value) * stamp_rate
+    return commission + stamp
 
 
 def ema(series: pd.Series, span: int) -> pd.Series:

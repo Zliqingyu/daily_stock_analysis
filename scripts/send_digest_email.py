@@ -26,6 +26,16 @@ def extract_digest_from_report(text: str) -> str:
     return "今日无挂单清单"
 
 
+def append_rotation_orders(digest: str) -> str:
+    path = HOME / "data" / "rotation_orders.md"
+    if not path.exists():
+        return digest
+    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    if not section:
+        return digest
+    return digest.rstrip() + "\n\n" + section + "\n"
+
+
 def load_env():
     env = {}
     path = HOME / ".env"
@@ -54,6 +64,7 @@ def main():
         print("no report found")
         return 1
     digest = extract_digest_from_report(reports[-1].read_text(encoding="utf-8", errors="replace"))
+    digest = append_rotation_orders(digest)
     env = load_env()
     sender = env.get("EMAIL_SENDER", "")
     password = env.get("EMAIL_PASSWORD", "")
