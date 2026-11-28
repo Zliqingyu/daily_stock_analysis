@@ -85,13 +85,17 @@ def load_market_bear(index, end):
         close = df.set_index("date")["close"].astype(float).sort_index()
         bear = (close < close.rolling(200).mean()) & (close < close.rolling(120).mean())
         return bear.reindex(index).ffill().fillna(False)
-    except Exception:
+    except Exception as exc:
+        print(f"WARN market gate unavailable ({exc}); bear=False for all dates",
+              file=sys.stderr)
         return pd.Series(False, index=index)
 
 
 def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
              freq, start=None, target_vol=None, residual_to_bond=True,
              market_bear=None):
+    if not tech:
+        raise ValueError("tech list must not be empty")
     """Integer-lot, real-fee simulation.
 
     Executes at raw opens (real cash, 100-share lots) and marks equity with
@@ -142,7 +146,7 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
             scale = 1.0
             if market_bear is not None and market_bear.iloc[j]:
                 on, tech_w = [], 0.0
-            elif target_vol is not None:
+            elif target_vol is not None and realized_vol is not None:
                 scale = vol_scale(realized_vol.iloc[j], target_vol)
             bond_w = tech_w * (1 - scale) if residual_to_bond else 0.0
             if residual_to_bond and bond_w > 0 and BOND_CODE not in op.columns:

@@ -82,7 +82,7 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         entry = float(lvl.get("entry") or price or reference_prices.get(code, 0) or 0)
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
-        warnings = validate_plan(entry, stop, tp)
+        warnings = validate_plan(entry, stop, tp) if (stop or tp) else []
         val_px = price or entry
         budget_px = float(reference_prices.get(code) or entry or 0)
         ideal = float(target_values.get(code, target * val_px))
@@ -117,8 +117,12 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                 basis = "点位不满足硬规则：" + "; ".join(warnings)
             elif action == "买入":
                 affordable = int(max(0, available_cash) * 0.95 // (budget_px * 100)) * 100 if budget_px else 0
-                qty = min(qty, affordable)
-                available_cash -= qty * budget_px
+                if affordable <= 0:
+                    action, qty = "暂缓", delta
+                    basis = "资金不足一手"
+                else:
+                    qty = min(qty, affordable)
+                    available_cash -= qty * budget_px
         else:
             continue
         if qty <= 0 and action not in ("暂缓",):

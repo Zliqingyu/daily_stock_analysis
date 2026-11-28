@@ -1659,6 +1659,8 @@ Output the report content directly, no extra commentary.
                 market_mood = self._get_market_mood_text("strong_up", template_language)
             elif mood_index.change_pct > 0:
                 market_mood = self._get_market_mood_text("mild_up", template_language)
+            elif mood_index.change_pct == 0:
+                market_mood = self._get_market_mood_text("range", template_language)
             elif mood_index.change_pct > -1:
                 market_mood = self._get_market_mood_text("mild_down", template_language)
             else:

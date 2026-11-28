@@ -29,9 +29,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ACTION_LOCKS_PATH = REPO_ROOT / "data" / "action_locks.json"
 
 from src.config import Config, get_config
+from src.formatters import chunk_content_by_max_bytes
 from src.enums import ReportType
 from src.market_phase_summary import format_public_market_status_line, format_public_phase_pack_excerpt
-from src.services.decision_signal_summary import format_decision_signal_excerpt
 from src.notification_routing import (
     get_notification_route_config,
     split_notification_route_channels,
@@ -367,12 +367,6 @@ class NotificationService(
             getattr(result, "market_phase_summary", None),
             getattr(result, "analysis_context_pack_overview", None),
             source=getattr(result, "analysis_visibility_source", None) or "evaluator_snapshot",
-            report_language=report_language,
-        )
-
-    def _decision_signal_excerpt(self, result: AnalysisResult, report_language: str) -> str:
-        return format_decision_signal_excerpt(
-            getattr(result, "decision_signal_summary", None),
             report_language=report_language,
         )
 
@@ -782,6 +776,12 @@ class NotificationService(
 
         for section in sections:
             section_bytes = get_bytes(section) + separator_bytes
+            if section_bytes > max_bytes:
+                if current_chunk:
+                    chunks.append(separator.join(current_chunk))
+                    current_chunk, current_bytes = [], 0
+                chunks.extend(chunk_content_by_max_bytes(section, max_bytes))
+                continue
 
             if current_bytes + section_bytes > max_bytes:
                 if current_chunk:
@@ -887,9 +887,6 @@ class NotificationService(
                     f"**Confidence：{confidence_stars}**",
                     "",
                 ])
-                signal_excerpt = self._decision_signal_excerpt(result, report_language)
-                if signal_excerpt:
-                    report_lines.extend([signal_excerpt, ""])
                 self._append_market_snapshot(report_lines, result)
 
                 # 核心看点
@@ -1032,8 +1029,8 @@ class NotificationService(
             return str(value)
         if not value or value == 'N/A':
             return value
-        prefixes = ['理想买入点：', '次优买入点：', '止损位：', '目标位：',
-                     '理想买入点:', '次优买入点:', '止损位:', '目标位:',
+        prefixes = ['理想买入点：', '次优买入点：', '清仓止损位：', '止损位：', '目标位：',
+                     '理想买入点:', '次优买入点:', '清仓止损位:', '止损位:', '目标位:',
                      'Ideal Entry:', 'Secondary Entry:', 'Stop Loss:', 'Target:']
         for prefix in prefixes:
             if value.startswith(prefix):
@@ -1186,7 +1183,7 @@ class NotificationService(
         )
 
     _TRADE_PLAN_RE = __import__("re").compile(
-        r"([^\n|:：]{2,40}?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入|持有|观望|回避|减仓)"
+        r"([^\n|:：]{2,40}?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入(?:（锁定）)?|加仓|持有|观望|回避|减仓)"
         r"\s*\|\s*评分\s*(\d+)\s*\|[^|]*\|[^|]*?清仓止损位[：:]?\s*([\d.]+)(?:元)?"
     )
 
@@ -1204,6 +1201,7 @@ class NotificationService(
             f = TencentFetcher()
             sym = code if code.startswith(("sh", "sz", "bj")) else (
                 f"bj{code}" if code.startswith(("4", "8", "92")) else
+                f"sz{code}" if code.startswith(("123", "127", "128")) else
                 f"sh{code}" if code.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{code}")
             df = f._fetch_range(sym, (_dt.date.today() - _dt.timedelta(days=200)).isoformat(),
                                 _dt.date.today().isoformat(), stock_code=sym)
@@ -1436,7 +1434,7 @@ class NotificationService(
                 name, code, action, score, stop = (
                     m.group(1), m.group(2), m.group(3), int(m.group(4)),
                     float(m.group(5)))
-                if action != "买入" or score < 65 or stop <= 0:
+                if action not in ("买入", "买入（锁定）", "加仓") or score < 65 or stop <= 0:
                     continue
                 if code in cooldown:
                     continue  # 止损冷却期内禁止买回
@@ -1651,9 +1649,6 @@ class NotificationService(
                     f"## {signal_emoji} {stock_name} ({result.code})",
                     "",
                 ])
-                signal_excerpt = self._decision_signal_excerpt(result, report_language)
-                if signal_excerpt:
-                    report_lines.extend([signal_excerpt, ""])
 
                 # ========== 舆情与基本面概览（放在最前面）==========
                 intel = dashboard.get('intelligence', {}) if dashboard else {}
@@ -2095,10 +2090,6 @@ class NotificationService(
                 if one_sentence:
                     lines.append(f"📌 **{one_sentence[:80]}**")
                     lines.append("")
-                signal_excerpt = self._decision_signal_excerpt(result, report_language)
-                if signal_excerpt:
-                    lines.append(signal_excerpt)
-                    lines.append("")
 
                 # 重要信息区（舆情+基本面）
                 info_lines = []
@@ -2375,9 +2366,6 @@ class NotificationService(
         if excerpt:
             lines.extend([excerpt, ""])
 
-        signal_excerpt = self._decision_signal_excerpt(result, report_language)
-        if signal_excerpt:
-            lines.extend([signal_excerpt, ""])
 
         self._append_market_snapshot(lines, result)
 

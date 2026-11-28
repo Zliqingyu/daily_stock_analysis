@@ -141,6 +141,7 @@ def tencent_quotes(codes):
     full = ",".join(
         (c if c.startswith(("sh", "sz", "bj")) else
          f"bj{c}" if c.startswith(("4", "8", "92")) else
+         f"sz{c}" if c.startswith(("123", "127", "128")) else
          f"sh{c}" if c.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{c}")
         for c in codes)
     import urllib.request

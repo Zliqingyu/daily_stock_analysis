@@ -80,7 +80,7 @@ def extract_levels(report_path):
     text = Path(report_path).read_text(errors="ignore")
     out = []
     for m in re.finditer(
-        r"([^\n(]{2,30}(?:\([A-Za-z0-9]{1,10}\))?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入|持有|观望|回避|减仓)"
+        r"([^\n(]{2,30}(?:\([A-Za-z0-9]{1,10}\))?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入(?:（锁定）)?|加仓|持有|观望|回避|减仓)"
         r"\s*\|\s*评分\s*(\d+)\s*\|", text):
         name = m.group(1).strip(" *🟢🟡🟠⚪🔴")
         code, action, score = m.group(2), m.group(3), int(m.group(4))

@@ -396,7 +396,7 @@ class TushareFetcher(BaseFetcher):
         # Regular stocks
         # Shanghai: 600xxx, 601xxx, 603xxx, 605xxx, 688xxx (STAR Market)
         # Shenzhen: 000xxx, 001xxx, 002xxx, 003xxx, 300xxx, 301xxx (ChiNext)
-        if code.startswith(('600', '601', '603', '605', '688')):
+        if code.startswith(('600', '601', '603', '605', '688', '689')):
             return f"{code}.SH"
         elif code.startswith(('000', '001', '002', '003', '300', '301')):
             return f"{code}.SZ"

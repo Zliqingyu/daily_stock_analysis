@@ -542,15 +542,20 @@ class TickFlowFetcher(BaseFetcher):
         return (symbol.upper(), start_date, end_date, self.kline_adjust)
 
     def _get_daily_cache(self, cache_key: Tuple[str, str, str, str]) -> Optional[pd.DataFrame]:
+        now_date = datetime.now(timezone.utc).date().isoformat()
         with self._daily_cache_lock:
             cached = self._daily_cache.get(cache_key)
             if cached is not None:
+                if cache_key[2] >= now_date and monotonic() - float(cached.attrs.get("cached_at", 0)) > 300:
+                    return None
                 return cached.copy()
         return None
 
     def _set_daily_cache(self, cache_key: Tuple[str, str, str, str], df: pd.DataFrame) -> None:
         with self._daily_cache_lock:
-            self._daily_cache[cache_key] = self._coerce_frame(df)
+            frame = self._coerce_frame(df)
+            frame.attrs["cached_at"] = monotonic()
+            self._daily_cache[cache_key] = frame
 
     def _capability_available(self, capability: str) -> bool:
         now = monotonic()
