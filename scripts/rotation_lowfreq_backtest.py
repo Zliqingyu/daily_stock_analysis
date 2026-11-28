@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 
+import akshare as ak
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -70,8 +71,22 @@ def build_panel(codes, start, end):
     return op, cl, cl_qfq
 
 
+def load_market_bear(index, end):
+    """CSI300 bear flag: close below both MA200 and MA120, point-in-time."""
+    try:
+        df = ak.stock_zh_index_daily_em(symbol="sh000300")
+        df["date"] = pd.to_datetime(df["date"])
+        close = df.set_index("date")["close"].astype(float).sort_index()
+        close = close.reindex(index).ffill()
+        bear = (close < close.rolling(200).mean()) & (close < close.rolling(120).mean())
+        return bear.fillna(False)
+    except Exception:
+        return pd.Series(False, index=index)
+
+
 def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
-             freq, start=None, target_vol=None, residual_to_bond=True):
+             freq, start=None, target_vol=None, residual_to_bond=True,
+             market_bear=None):
     """Integer-lot, real-fee simulation.
 
     Executes at raw opens (real cash, 100-share lots) and marks equity with
@@ -120,7 +135,9 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
             on = sorted(on, key=lambda c: hist[c].iloc[j], reverse=True)[:max_pos]
             tech_w = sum(dif[c].iloc[j] > dea[c].iloc[j] for c in tech) / len(tech)
             scale = 1.0
-            if target_vol is not None:
+            if market_bear is not None and market_bear.iloc[j]:
+                on, tech_w = [], 0.0
+            elif target_vol is not None:
                 scale = vol_scale(realized_vol.iloc[j], target_vol)
             bond_w = tech_w * (1 - scale) if residual_to_bond else 0.0
             if residual_to_bond and bond_w > 0 and BOND_CODE not in op.columns:
@@ -199,6 +216,8 @@ def main():
     p.add_argument("--cash-residual", dest="residual_to_bond", action="store_false",
                    default=True, help="leave the VT-scaled residual in cash "
                                       "instead of routing it to 511260")
+    p.add_argument("--no-market-gate", dest="market_gate", action="store_false",
+                   default=True, help="disable the CSI300 MA200/MA120 bear gate")
     p.add_argument("--start", default="20210101")
     p.add_argument("--end", default="20261127")
     p.add_argument("--json-out", default="")
@@ -208,15 +227,18 @@ def main():
     bank = [c.strip() for c in args.bank.split(",") if c.strip()]
     panel_codes = list(dict.fromkeys(tech + bank + ([BOND_CODE] if args.residual_to_bond else [])))
     op, cl, cl_qfq = build_panel(panel_codes, args.start, args.end)
+    bear = load_market_bear(op.index, args.end) if args.market_gate else None
     eq, trades = simulate(op, cl, cl_qfq, tech, bank, args.capital, args.lot,
                           args.threshold, args.max_pos, args.freq,
                           start=args.start,
                           target_vol=args.target_vol if args.vol_target else None,
-                          residual_to_bond=args.residual_to_bond)
+                          residual_to_bond=args.residual_to_bond,
+                          market_bear=bear)
     summary = summarize(eq, args.capital)
     summary["trades"] = trades
     summary["vol_target"] = args.target_vol if args.vol_target else None
     summary["residual_to_bond"] = args.residual_to_bond
+    summary["market_gate"] = args.market_gate
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.json_out:
         Path(args.json_out).write_text(

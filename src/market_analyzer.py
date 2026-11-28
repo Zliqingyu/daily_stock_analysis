@@ -15,6 +15,8 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+
+from src.core.trading_calendar import get_effective_trading_date
 from inspect import getattr_static
 from typing import Optional, Dict, Any, List
 
@@ -428,7 +430,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         Returns:
             MarketOverview: 市场概览数据对象
         """
-        today = datetime.now().strftime('%Y-%m-%d')
+        today = get_effective_trading_date(self.region).strftime('%Y-%m-%d')
         overview = MarketOverview(date=today)
         
         # 1. 获取主要指数行情（按 region 切换 A 股/美股）

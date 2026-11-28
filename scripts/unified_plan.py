@@ -12,6 +12,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from datetime import date
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -33,7 +34,10 @@ def latest_report():
     reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
                       if not p.name.startswith("report_alphasift_")),
                      key=lambda p: p.stat().st_mtime)
-    return reports[-1] if reports else None
+    latest = reports[-1] if reports else None
+    if latest and date.today().strftime("%Y%m%d") not in latest.name:
+        return None
+    return latest
 
 
 def load_account():
@@ -50,17 +54,19 @@ def load_account():
 
 def build_plan(rotation, levels, cash, holdings, max_actions=None):
     targets = rotation.get("target_shares") or {}
+    target_values = rotation.get("target_values") or {}
+    reference_prices = rotation.get("reference_prices") or {}
     rebalance = bool(rotation.get("is_rebalance_day"))
     threshold = float(rotation.get("threshold", 0.05))
     locks = load_locks(str(LOCK_PATH))
     levels, _ = apply_locks_to_levels(levels, locks)
     level_map = {l["code"]: l for l in levels}
-    equity = cash + sum(h["qty"] * h["price"] for h in holdings.values())
+    equity = float(rotation.get("equity") or (cash + sum(h["qty"] * h["price"] for h in holdings.values())))
     pending_sell_cash = sum(
         (int(holdings.get(c, {}).get("qty", 0)) - int(t)) * float(holdings.get(c, {}).get("price") or 0)
         for c, t in targets.items()
         if int(holdings.get(c, {}).get("qty", 0)) > int(t)
-        and should_trade(float(t) * float(holdings.get(c, {}).get("price") or 0),
+        and should_trade(float(target_values.get(c, 0)),
                          int(holdings.get(c, {}).get("qty", 0)) * float(holdings.get(c, {}).get("price") or 0),
                          equity, threshold)) * 0.99
     available_cash = cash + pending_sell_cash
@@ -72,22 +78,23 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         delta = target - held
         lvl = level_map.get(code, {})
         price = float(holdings.get(code, {}).get("price") or 0)
-        entry = float(lvl.get("entry") or price or 0)
+        entry = float(lvl.get("entry") or price or reference_prices.get(code, 0) or 0)
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
         warnings = validate_plan(entry, stop, tp) if entry and stop and tp else []
         val_px = price or entry
+        ideal = float(target_values.get(code, target * val_px))
 
         if outside or (not rebalance and held > 0):
             if not held or not (stop or tp):
                 continue
             action, qty, trigger, basis = "持仓保护", held, "持仓保护", "轮动外持仓只做保护" if outside else "非调仓日只做保护"
         elif rebalance and delta < 0:
-            if val_px and not should_trade(target * val_px, held * val_px, equity, threshold):
+            if ideal and not should_trade(ideal, held * val_px, equity, threshold):
                 continue
             action, qty, trigger, basis = "卖出", -delta, "次日开盘价执行", "月度轮动目标减仓"
         elif rebalance and delta > 0:
-            if val_px and not should_trade(target * val_px, held * val_px, equity, threshold):
+            if ideal and not should_trade(ideal, held * val_px, equity, threshold):
                 continue
             action, qty, trigger, basis = "买入", delta, "次日开盘价执行", "月度轮动目标加仓"
             if not entry:

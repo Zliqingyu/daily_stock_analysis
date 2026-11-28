@@ -75,12 +75,13 @@ def extract_levels(report_path):
         return []
     text = Path(report_path).read_text(errors="ignore")
     out = []
-    tp_re = re.compile(re.escape("__NAME__") + "")
     for m in re.finditer(
-        r"([\u4e00-\u9fa5A-Za-z]{2,14})\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入|持有|观望|回避|减仓)"
+        r"([^\n(]{2,30}(?:\([A-Za-z0-9]{1,10}\))?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入|持有|观望|回避|减仓)"
         r"\s*\|\s*评分\s*(\d+)\s*\|", text):
-        name, code, action, score = m.group(1), m.group(2), m.group(3), int(m.group(4))
-        seg = text[m.start():m.start() + 320]
+        name = m.group(1).strip(" *🟢🟡🟠⚪🔴")
+        code, action, score = m.group(2), m.group(3), int(m.group(4))
+        line_end = text.find("\n", m.start())
+        seg = text[m.start(): line_end if line_end != -1 else len(text)]
 
         def grab(label, seg=seg):
             mm = re.search(label + r"[：:]?\s*([\d.]+)元", seg)
@@ -98,11 +99,11 @@ def _ma_status(sym):
     """9条均线规则的持仓体检: 返回 (状态标签, 明日条件单建议文本) 或 None"""
     try:
         sys.path.insert(0, str(Path(__file__).parent.parent))
-        from data_provider.tencent_fetcher import TencentFetcher
-        f = TencentFetcher()
+        from data_provider.base import DataFetcherManager
         code = sym if sym.startswith(("sh", "sz")) else (f"sh{sym}" if sym[0] in "56" else f"sz{sym}")
-        df = f._fetch_range(code, (date.today() - timedelta(days=200)).isoformat(),
-                           date.today().isoformat(), stock_code=code)
+        manager = DataFetcherManager()
+        df, _ = manager.get_daily_data(sym, (date.today() - timedelta(days=200)).strftime("%Y-%m-%d"),
+                                       date.today().strftime("%Y-%m-%d"))
         c = [float(x) for x in df["close"]]
         if len(c) < 65:
             return None

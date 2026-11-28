@@ -15,7 +15,7 @@ cron: */2 9-15 * * 1-5 (时段过滤在脚本内: 09:30-11:30 / 13:00-15:00)
 import json
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -99,10 +99,18 @@ def rotation_scope(plan, held):
     """返回 (是否调仓日, 可买集合, 可卖/减仓集合, 轮动外持仓集合)。"""
     if not plan:
         return None, set(), set(), set()
+    from scripts.rotation_lowfreq_backtest import should_trade
     targets = plan.get("target_shares") or {}
+    target_values = plan.get("target_values") or {}
+    equity = float(plan.get("equity") or 0)
+    threshold = float(plan.get("threshold", 0.05))
     rebalance = bool(plan.get("is_rebalance_day"))
-    buy = {c for c, t in targets.items() if t > held.get(c, 0)} if rebalance else set()
-    sell = {c for c, t in targets.items() if t < held.get(c, 0)} if rebalance else set()
+    def allowed(c, t):
+        ideal = float(target_values.get(c, 0))
+        current = held.get(c, 0)
+        return not ideal or not current or should_trade(ideal, current, equity, threshold)
+    buy = {c for c, t in targets.items() if t > held.get(c, 0) and allowed(c, t)} if rebalance else set()
+    sell = {c for c, t in targets.items() if t < held.get(c, 0) and allowed(c, t)} if rebalance else set()
     outside = {c for c in held if c not in targets}
     return rebalance, buy, sell, outside
 
@@ -111,7 +119,10 @@ def latest_report():
     reps = sorted((p for p in (HOME / "reports").glob("report_*.md")
                    if not p.name.startswith("report_alphasift_")),
                   key=lambda p: p.stat().st_mtime)
-    return reps[-1] if reps else None
+    latest = reps[-1] if reps else None
+    if latest and date.today().strftime("%Y%m%d") not in latest.name:
+        return None
+    return latest
 
 
 def tencent_quotes(codes):

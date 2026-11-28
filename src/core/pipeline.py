@@ -796,6 +796,7 @@ class StockAnalysisPipeline:
 
             # Step 7.7: price_position fallback
             if result:
+                result.held = bool(self._portfolio_position_for(portfolio_context, code).get("held"))
                 fill_price_position_if_needed(result, trend_result, realtime_quote)
                 action_source_advice = getattr(result, "operation_advice", None)
                 stabilize_decision_with_structure(result, trend_result, fundamental_context)

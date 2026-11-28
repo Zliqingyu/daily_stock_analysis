@@ -38,6 +38,24 @@ def test_manual_rebalance_forces_executable_plan():
     assert plan["manual_rebalance"] is True
 
 
+def test_market_bear_zeroes_tech_weight():
+    import numpy as np
+    import pandas as pd
+    from scripts import rotation_orders as ro
+
+    idx = pd.date_range("2026-01-01", periods=80, freq="B")
+    all_codes = ro.DEFAULT_TECH + ro.DEFAULT_BANK + [ro.BOND_CODE]
+    qfq = pd.DataFrame({c: 10 + np.arange(80) * 0.1 for c in all_codes}, index=idx)
+    op = qfq.copy()
+    bear = pd.Series(True, index=idx)
+    plan = ro.latest_target(op, op, qfq, ro.DEFAULT_TECH, ro.DEFAULT_BANK,
+                            50_000, 100, 12, 0.22, True, market_bear=bear)
+    assert plan["market_bear"] is True
+    assert plan["tech_on"] == []
+    assert plan["tech_weight"] == 0.0
+    assert plan["bank_weight"] == 1.0
+
+
 def test_latest_target_returns_weights_and_shares():
     import pandas as pd
     import numpy as np

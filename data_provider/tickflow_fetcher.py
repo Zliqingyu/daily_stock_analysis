@@ -1025,13 +1025,17 @@ class TickFlowFetcher(BaseFetcher):
                 low = self._safe_float(quote.get("low")) or 0.0
                 amplitude = (high - low) / prev_close * 100
 
+            pct = self._ratio_to_percent(ext.get("change_pct"))
+            if pct is None and prev_close:
+                pct = (current - prev_close) / prev_close * 100
+
             results.append(
                 {
                     "code": code,
                     "name": name,
                     "current": current,
                     "change": change,
-                    "change_pct": self._ratio_to_percent(ext.get("change_pct")) or 0.0,
+                    "change_pct": pct or 0.0,
                     "open": self._safe_float(quote.get("open")) or 0.0,
                     "high": self._safe_float(quote.get("high")) or 0.0,
                     "low": self._safe_float(quote.get("low")) or 0.0,

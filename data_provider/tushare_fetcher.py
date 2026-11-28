@@ -878,7 +878,7 @@ class TushareFetcher(BaseFetcher):
             # 若实盘的时候使用 则使用其他可以实盘获取的数据源 akshare、efinance
             if use_realtime:
                 try:
-                    df = self._call_api_with_rate_limit("rt_k", ts_code='3*.SZ,6*.SH,0*.SZ,92*.BJ')
+                    df = self._call_api_with_rate_limit("rt_k", ts_code='3*.SZ,6*.SH,0*.SZ,4*.BJ,8*.BJ,92*.BJ')
                     if df is not None and not df.empty:
                         return self._calc_market_stats(df)
                     
@@ -901,7 +901,7 @@ class TushareFetcher(BaseFetcher):
                 try:
                     df = self._call_api_with_rate_limit(
                         "daily",
-                        ts_code='3*.SZ,6*.SH,0*.SZ,92*.BJ',
+                        ts_code='3*.SZ,6*.SH,0*.SZ,4*.BJ,8*.BJ,92*.BJ',
                         start_date=last_date,
                         end_date=last_date,
                     )

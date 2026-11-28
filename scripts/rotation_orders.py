@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.rotation_lowfreq_backtest import (  # noqa: E402
     BOND_CODE, DEFAULT_BANK, DEFAULT_TECH, build_panel,
-    compute_signal_inputs, vol_scale, should_trade, VOL_WINDOW, ANNUALIZATION,
+    compute_signal_inputs, vol_scale, should_trade, load_market_bear,
+    VOL_WINDOW, ANNUALIZATION,
 )
 from src.services.cash_ledger import compute_cash_from_db  # noqa: E402
 
@@ -53,7 +54,7 @@ def current_holdings():
 
 
 def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
-                  target_vol, residual_to_bond):
+                  target_vol, residual_to_bond, market_bear=None):
     dif, dea, hist, mom = compute_signal_inputs(cl_qfq, tech, bank)
     i = len(op) - 1
     # Suggestion is written in the evening: use today's close signal and tell
@@ -61,6 +62,9 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
     on = sorted([c for c in tech if dif[c].iloc[i] > dea[c].iloc[i]],
                 key=lambda c: hist[c].iloc[i], reverse=True)[:max_pos]
     tech_w = sum(dif[c].iloc[i] > dea[c].iloc[i] for c in tech) / len(tech)
+    bear = bool(market_bear is not None and market_bear.iloc[i])
+    if bear:
+        on, tech_w = [], 0.0
     basket = pd.concat([cl_qfq[c] for c in tech], axis=1).mean(axis=1)
     vol = basket.pct_change().rolling(VOL_WINDOW).std() * ANNUALIZATION ** 0.5
     scale = vol_scale(vol.iloc[i], target_vol) if target_vol else 1.0
@@ -93,7 +97,10 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
         "bond_weight": round(bond_w, 4),
         "cash_weight": round(max(0, cash_w), 4),
         "tech_on": on,
+        "market_bear": bear,
         "target_shares": target_shares,
+        "target_values": {c: round(v, 2) for c, v in values.items()},
+        "reference_prices": {c: float(cl[c].iloc[i]) for c in op.columns},
     }
 
 
@@ -168,16 +175,27 @@ def main():
     outside = {c: q for c, q in current.items() if c not in codes}
     equity = args.capital or (cash + sum(current.get(c, 0) * prices.get(c, 0) for c in codes)
                               + sum(q * float(last_prices.get(c, 0) or 0) for c, q in outside.items()))
+    bear = load_market_bear(op.index, args.end)
     plan = latest_target(op, cl, qfq, tech, bank, equity, 100,
-                         args.max_pos, args.target_vol, not args.cash_residual)
+                         args.max_pos, args.target_vol, not args.cash_residual,
+                         market_bear=bear)
+    out_dir = HOME / "data"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    old_path = out_dir / "rotation_orders.json"
+    if not args.force_rebalance and old_path.exists():
+        try:
+            prev = json.loads(old_path.read_text(encoding="utf-8"))
+            if prev.get("manual_rebalance") and prev.get("as_of") == plan["as_of"]:
+                plan = apply_manual_rebalance(plan)
+        except Exception:
+            pass
     if args.force_rebalance:
         plan = apply_manual_rebalance(plan)
     plan["equity"] = round(equity, 2)
     plan["threshold"] = args.threshold
     md = build_markdown(plan, current, prices, equity, args.threshold, outside, last_prices)
 
-    out_dir = HOME / "data"
-    out_dir.mkdir(parents=True, exist_ok=True)
+
     (out_dir / "rotation_orders.json").write_text(
         json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
     (out_dir / "rotation_orders.md").write_text(md + "\n", encoding="utf-8")

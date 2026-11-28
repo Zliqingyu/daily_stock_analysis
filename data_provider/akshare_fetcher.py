@@ -1836,18 +1836,26 @@ class AkshareFetcher(BaseFetcher):
         name_col = next((c for c in ['名称', '股票名称','name','name'] if c in df.columns), None)
         close_col = next((c for c in ['最新价', '最新价', 'close','lastPrice'] if c in df.columns), None)
         pre_close_col = next((c for c in ['昨收', '昨日收盘', 'pre_close','lastClose'] if c in df.columns), None)
-        amount_col = next((c for c in ['成交额', '成交额', 'amount','amount'] if c in df.columns), None) 
-        
+        amount_col = next((c for c in ['成交额', '成交额', 'amount','amount'] if c in df.columns), None)
+        pct_col = next((c for c in ['涨跌幅', 'change_pct', 'pct_chg'] if c in df.columns), None)
+        pct_values = df[pct_col] if pct_col else None
+
         limit_up_count = 0
         limit_down_count = 0
         up_count = 0
         down_count = 0
         flat_count = 0
 
-        for code, name, current_price, pre_close, amount in zip(
+        for idx, (code, name, current_price, pre_close, amount) in enumerate(zip(
             df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
-        ):
-            
+        )):
+            pct = None
+            if pct_values is not None and idx < len(pct_values):
+                try:
+                    pct = float(pct_values.iloc[idx])
+                except (TypeError, ValueError):
+                    pct = None
+
             # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
             if pd.isna(current_price) or pd.isna(pre_close) or current_price in ['-'] or pre_close in ['-'] or amount == 0:
                 continue
@@ -1876,23 +1884,33 @@ class AkshareFetcher(BaseFetcher):
             limit_up_price_Tolerance = round(abs(pre_close * (1 + ratio) - limit_up_price), 10)
             limit_down_price_Tolerance = round(abs(pre_close * (1 - ratio) - limit_down_price), 10)
 
-            # C. 精确比对
-            if current_price > 0 :
-                is_limit_up = (current_price > 0) and (abs(current_price - limit_up_price) <= limit_up_price_Tolerance)
-                is_limit_down = (current_price > 0) and (abs(current_price - limit_down_price) <= limit_down_price_Tolerance)
-
-                if is_limit_up:
-                    limit_up_count += 1
-                if is_limit_down:
-                    limit_down_count += 1
-
-                if current_price > pre_close:
-                    up_count += 1
-                elif current_price < pre_close:
-                    down_count += 1
+            # C. 精确比对：优先用数据源自带的涨跌幅（已按除权参考价计算）
+            if current_price > 0:
+                if pct is not None:
+                    if pct >= ratio * 100 - 0.1:
+                        limit_up_count += 1
+                    elif pct <= -ratio * 100 + 0.1:
+                        limit_down_count += 1
+                    if pct > 0:
+                        up_count += 1
+                    elif pct < 0:
+                        down_count += 1
+                    else:
+                        flat_count += 1
                 else:
-                    flat_count += 1
-                
+                    is_limit_up = abs(current_price - limit_up_price) <= limit_up_price_Tolerance
+                    is_limit_down = abs(current_price - limit_down_price) <= limit_down_price_Tolerance
+                    if is_limit_up:
+                        limit_up_count += 1
+                    if is_limit_down:
+                        limit_down_count += 1
+                    if current_price > pre_close:
+                        up_count += 1
+                    elif current_price < pre_close:
+                        down_count += 1
+                    else:
+                        flat_count += 1
+
         # 统计数量
         stats = {
             'up_count': up_count,

@@ -1272,7 +1272,8 @@ class NotificationService(
             stop_map: dict = {}
             tp_map: dict = {}
             for m in self._TRADE_PLAN_RE.finditer(content):
-                name, code = m.group(1), m.group(2)
+                name = m.group(1).strip(" *🟢🟡🟠⚪🔴💚-")
+                code = m.group(2)
                 name_map[code] = name
                 try:
                     stop_map[code] = float(m.group(5))

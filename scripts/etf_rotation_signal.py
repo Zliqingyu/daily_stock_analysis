@@ -69,12 +69,14 @@ def fetch_closes(manager) -> dict[str, "pd.Series"]:
 
 def main() -> int:
     import pandas as pd
+    import akshare as ak
     from src.core.etf_rotation import (
         RotationParams,
         is_rebalance_day,
         latest_ranking,
         prepare_closes,
         run_backtest,
+        select_holdings,
     )
     from data_provider.base import DataFetcherManager
 
@@ -99,13 +101,17 @@ def main() -> int:
     model_now = result.final_holdings[0] if result.final_holdings else (safe or "CASH")
 
     # 下一交易日是否为调仓执行日 (每周最后交易日发信号, 次日成交)
-    nxt = closes.index.searchsorted(asof) + 1
-    next_session = closes.index[nxt] if nxt < len(closes.index) else asof
+    try:
+        cal = pd.to_datetime(ak.tool_trade_date_hist_sina()["trade_date"])
+        future = cal[cal > pd.Timestamp(asof)]
+        next_session = future.iloc[0] if len(future) else pd.Timestamp(asof)
+    except Exception:
+        next_session = pd.Timestamp(asof)
     signal_day = is_rebalance_day(asof, next_session, "weekly")
 
-    # 模型"应当"持有谁: 排名第一且动量>0, 否则 safe/cash
-    top_code = ranking.index[0] if len(ranking) and pd.notna(ranking.iloc[0]) else None
-    target = top_code if (top_code and ranking.iloc[0] > 0) else (safe or "CASH")
+    # 模型"应当"持有谁: 与回测引擎一致, 含 2% 切换缓冲
+    picked = select_holdings(ranking, tuple(result.final_holdings), params)
+    target = picked[0] if picked else (safe or "CASH")
     switching = target != model_now
 
     lines = [f"🔄 ETF轮动信号 ({asof.date()})"]
