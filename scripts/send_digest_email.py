@@ -83,7 +83,7 @@ def integrate_unified_plan(body: str) -> str:
             plan = payload.get("rotation") or payload
             as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
             if (date.today() - as_of).days > 4:
-                return body
+                return "> ⚠️ 一体化执行清单过期（as_of=" + str(plan.get("as_of")) + "）\n\n" + body
         except Exception:
             return "> ⚠️ 一体化执行清单解析失败\n\n" + body
     section = path.read_text(encoding="utf-8", errors="replace").strip()

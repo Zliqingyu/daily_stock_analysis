@@ -31,7 +31,8 @@ try:
 except Exception:
     pass" 2>/dev/null)
 if [ -n "$HELD" ]; then
-  STOCKS=$(python3 -c "print(','.join(dict.fromkeys('$STOCKS,$HELD'.split(','))))" 2>/dev/null)
+  if [ -n "$STOCKS" ]; then STOCKS="$STOCKS,$HELD"; else STOCKS="$HELD"; fi
+  STOCKS=$(python3 -c "print(','.join(dict.fromkeys('$STOCKS'.split(','))))" 2>/dev/null)
 fi
 echo "[$(date +%T)] watchlist=$STOCKS" >> "$LOG"
 
@@ -59,4 +60,8 @@ if [ "$UNIFIED_EXIT" -ne 0 ]; then
 fi
 python scripts/trading_assistant.py >> "$LOG" 2>&1
 python scripts/send_digest_email.py >> "$LOG" 2>&1
-echo "[$(date +%T)] digest email exit $?" >> "$LOG"
+DIGEST_EXIT=$?
+echo "[$(date +%T)] digest email exit $DIGEST_EXIT" >> "$LOG"
+if [ "$DIGEST_EXIT" -ne 0 ]; then
+  .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA晚报发送失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi

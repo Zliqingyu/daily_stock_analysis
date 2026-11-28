@@ -24,6 +24,16 @@ def test_build_plan_buy_and_protect_only(tmp_path, monkeypatch):
     assert all(a["action"] == "持仓保护" for a in actions)
 
 
+def test_missing_report_price_keeps_manual_action(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    rotation = {"is_rebalance_day": True, "threshold": 0.05,
+                "target_shares": {"511260": 100}}
+    actions = up.build_plan(rotation, [], 50_000, {})
+    assert actions
+    assert actions[0]["action"] == "暂缓"
+    assert actions[0]["quantity"] == 100
+
+
 def test_render_markdown_is_clean():
     md = up.render_markdown(
         {"as_of": "2026-11-27", "is_rebalance_day": False,

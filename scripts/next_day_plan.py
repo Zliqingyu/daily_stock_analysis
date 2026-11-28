@@ -86,7 +86,7 @@ def extract_levels(report_path):
             mm = re.search(label + r"[：:]?\s*([\d.]+)元", seg)
             return float(mm.group(1)) if mm else 0.0
 
-        entry = grab("回落买入位") or grab("理想建仓位") or grab("买入区间") and 0 or 0
+        entry = grab("回落买入位") or grab("理想建仓位") or grab("买入区间") or 0
         stop = grab("清仓止损位")
         tp = grab("全部止盈位") or grab("目标位")
         out.append({"name": name, "code": code, "action": action,

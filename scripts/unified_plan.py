@@ -59,7 +59,11 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
     pending_sell_cash = sum(
         (int(holdings.get(c, {}).get("qty", 0)) - int(t)) * float(holdings.get(c, {}).get("price") or 0)
         for c, t in targets.items()
-        if int(holdings.get(c, {}).get("qty", 0)) > int(t)) * 0.99
+        if int(holdings.get(c, {}).get("qty", 0)) > int(t)
+        and should_trade(float(t) * float(holdings.get(c, {}).get("price") or 0),
+                         int(holdings.get(c, {}).get("qty", 0)) * float(holdings.get(c, {}).get("price") or 0),
+                         equity, threshold)) * 0.99
+    available_cash = cash + pending_sell_cash
     actions = []
     for code in sorted(set(targets) | set(holdings)):
         held = int(holdings.get(code, {}).get("qty", 0))
@@ -79,19 +83,23 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                 continue
             action, qty, trigger, basis = "持仓保护", held, "持仓保护", "轮动外持仓只做保护" if outside else "非调仓日只做保护"
         elif rebalance and delta < 0:
-            if not should_trade(target * val_px, held * val_px, equity, threshold):
+            if val_px and not should_trade(target * val_px, held * val_px, equity, threshold):
                 continue
             action, qty, trigger, basis = "卖出", -delta, "次日开盘价执行", "月度轮动目标减仓"
         elif rebalance and delta > 0:
-            if not should_trade(target * val_px, held * val_px, equity, threshold):
+            if val_px and not should_trade(target * val_px, held * val_px, equity, threshold):
                 continue
             action, qty, trigger, basis = "买入", delta, "次日开盘价执行", "月度轮动目标加仓"
-            if warnings:
-                action, qty = "暂缓", 0
+            if not entry:
+                action, qty = "暂缓", delta
+                basis = "缺参考价，按目标股数人工执行"
+            elif warnings:
+                action, qty = "暂缓", delta
                 basis = "点位不满足硬规则：" + "; ".join(warnings)
             else:
-                affordable = int(max(0, cash + pending_sell_cash) * 0.95 // (entry * 100)) * 100 if entry else 0
+                affordable = int(max(0, available_cash) * 0.95 // (entry * 100)) * 100
                 qty = min(qty, affordable)
+                available_cash -= qty * entry
         else:
             continue
         if qty <= 0 and action not in ("暂缓",):

@@ -27,7 +27,11 @@ class TencentFetcher(BaseFetcher):
     """Fetch qfq daily K-line data from Tencent's direct quote endpoint."""
 
     name = "TencentFetcher"
-    priority = int(os.getenv("TENCENT_PRIORITY", "0"))
+    priority = 0
+    try:
+        priority = int(os.getenv("TENCENT_PRIORITY", "0"))
+    except ValueError:
+        pass
     allow_empty_daily_data = True
 
     _KLINE_ENDPOINT = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
