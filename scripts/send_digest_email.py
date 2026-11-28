@@ -85,7 +85,7 @@ def integrate_unified_plan(body: str) -> str:
             if (date.today() - as_of).days > 4:
                 return body
         except Exception:
-            return body
+            return "> ⚠️ 一体化执行清单解析失败\n\n" + body
     section = path.read_text(encoding="utf-8", errors="replace").strip()
     lines = body.splitlines()
     insert_at = None
@@ -99,14 +99,18 @@ def integrate_unified_plan(body: str) -> str:
     return "\n".join(lines)
 
 
-def main(receivers=None):
+def main(receivers=None, allow_stale=False):
     reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
                       if not p.name.startswith("report_alphasift_")),
                      key=lambda p: p.stat().st_mtime)
     if not reports:
         print("no report found")
         return 1
-    body = reports[-1].read_text(encoding="utf-8", errors="replace")
+    report = reports[-1]
+    if not allow_stale and date.today().strftime("%Y%m%d") not in report.name:
+        print(f"stale report {report.name}, skip")
+        return 1
+    body = report.read_text(encoding="utf-8", errors="replace")
     body = integrate_unified_plan(body)
     sys.path.insert(0, str(HOME))
     from src.config import Config

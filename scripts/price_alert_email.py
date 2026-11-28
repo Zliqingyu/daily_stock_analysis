@@ -122,7 +122,12 @@ def tencent_quotes(codes):
     full = ",".join((f"sh{c}" if c[0] in "56" else f"sz{c}") for c in codes)
     import urllib.request
     req = urllib.request.Request(f"https://qt.gtimg.cn/q={full}", headers={"User-Agent": "Mozilla/5.0"})
-    for line in urllib.request.urlopen(req, timeout=8).read().decode("gbk").strip().split(";"):
+    try:
+        payload = urllib.request.urlopen(req, timeout=8).read().decode("gbk").strip()
+    except Exception as exc:
+        log(f"行情拉取失败: {exc}")
+        return out
+    for line in payload.split(";"):
         if "=" not in line:
             continue
         p = line.split("~")

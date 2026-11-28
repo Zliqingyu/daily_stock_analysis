@@ -6,5 +6,6 @@ cd "$(dirname "$0")/.." || exit 1
 source .venv/bin/activate
 set -a; source .env 2>/dev/null; set +a
 # 触价提醒不发给该地址（其它 DSA 邮件不受影响）
-export EMAIL_RECEIVERS=$(printf '%s' "${EMAIL_RECEIVERS:-}" | tr ',' '\n' | grep -v '^956895461@qq.com$' | paste -sd, -)
+EXCLUDE="${PRICE_ALERT_EXCLUDE:-956895461@qq.com}"
+export EMAIL_RECEIVERS=$(printf '%s' "${EMAIL_RECEIVERS:-}" | tr ',' '\n' | grep -v "^${EXCLUDE}$" | paste -sd, -)
 python scripts/price_alert_email.py >> "logs/price_alert_$(date +%Y%m%d).log" 2>&1

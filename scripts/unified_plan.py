@@ -19,10 +19,14 @@ sys.path.insert(0, str(HOME))
 sys.path.insert(0, str(HOME / "scripts"))
 
 from scripts.next_day_plan import extract_levels  # noqa: E402
+from scripts.rotation_lowfreq_backtest import should_trade  # noqa: E402
 from src.services.cash_ledger import compute_cash_from_db  # noqa: E402
-from src.services.plan_lock import validate_plan  # noqa: E402
+from src.services.plan_lock import (  # noqa: E402
+    apply_locks_to_levels, load_locks, validate_plan,
+)
 
 DB = HOME / "data" / "stock_analysis.db"
+LOCK_PATH = HOME / "data" / "plan_locks.json"
 
 
 def latest_report():
@@ -44,13 +48,22 @@ def load_account():
         con.close()
 
 
-def build_plan(rotation, levels, cash, holdings, max_actions=12):
+def build_plan(rotation, levels, cash, holdings, max_actions=None):
     targets = rotation.get("target_shares") or {}
     rebalance = bool(rotation.get("is_rebalance_day"))
+    threshold = float(rotation.get("threshold", 0.05))
+    locks = load_locks(str(LOCK_PATH))
+    levels, _ = apply_locks_to_levels(levels, locks)
     level_map = {l["code"]: l for l in levels}
+    equity = cash + sum(h["qty"] * h["price"] for h in holdings.values())
+    pending_sell_cash = sum(
+        (int(holdings.get(c, {}).get("qty", 0)) - int(t)) * float(holdings.get(c, {}).get("price") or 0)
+        for c, t in targets.items()
+        if int(holdings.get(c, {}).get("qty", 0)) > int(t)) * 0.99
     actions = []
     for code in sorted(set(targets) | set(holdings)):
         held = int(holdings.get(code, {}).get("qty", 0))
+        outside = code not in targets
         target = int(targets.get(code, 0))
         delta = target - held
         lvl = level_map.get(code, {})
@@ -59,27 +72,29 @@ def build_plan(rotation, levels, cash, holdings, max_actions=12):
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
         warnings = validate_plan(entry, stop, tp) if entry and stop and tp else []
+        val_px = price or entry
 
-        if rebalance and delta < 0:
-            action, qty = "卖出", -delta
-            trigger = "次日开盘价执行"
-            basis = "月度轮动目标减仓"
+        if outside or (not rebalance and held > 0):
+            if not held or not (stop or tp):
+                continue
+            action, qty, trigger, basis = "持仓保护", held, "持仓保护", "轮动外持仓只做保护" if outside else "非调仓日只做保护"
+        elif rebalance and delta < 0:
+            if not should_trade(target * val_px, held * val_px, equity, threshold):
+                continue
+            action, qty, trigger, basis = "卖出", -delta, "次日开盘价执行", "月度轮动目标减仓"
         elif rebalance and delta > 0:
-            action, qty = "买入", delta
-            trigger = "次日开盘价执行"
-            basis = "月度轮动目标加仓"
-            affordable = int(max(0, cash * 0.95 // (entry * 100))) * 100 if entry else 0
-            qty = min(qty, affordable)
+            if not should_trade(target * val_px, held * val_px, equity, threshold):
+                continue
+            action, qty, trigger, basis = "买入", delta, "次日开盘价执行", "月度轮动目标加仓"
             if warnings:
-                qty = 0
-                basis = "点位不满足硬规则，暂缓：" + "; ".join(warnings)
-        elif held > 0 and (stop or tp):
-            action, qty = "持仓保护", held
-            trigger = "持仓保护"
-            basis = "非调仓日只做保护"
+                action, qty = "暂缓", 0
+                basis = "点位不满足硬规则：" + "; ".join(warnings)
+            else:
+                affordable = int(max(0, cash + pending_sell_cash) * 0.95 // (entry * 100)) * 100 if entry else 0
+                qty = min(qty, affordable)
         else:
             continue
-        if qty <= 0 and action in ("买入", "卖出"):
+        if qty <= 0 and action not in ("暂缓",):
             continue
         actions.append({
             "code": code, "name": lvl.get("name", ""), "action": action,
@@ -87,7 +102,7 @@ def build_plan(rotation, levels, cash, holdings, max_actions=12):
             "take_profit": tp, "basis": basis,
             "invalid_if": "Stop 触发当日不再买入同股；止损后 30 天冷却" if action == "买入" else "计划点位失效则人工确认",
         })
-        if len(actions) >= max_actions:
+        if max_actions and len(actions) >= max_actions:
             break
     return actions
 

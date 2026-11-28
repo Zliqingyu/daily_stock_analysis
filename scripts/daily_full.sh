@@ -52,7 +52,11 @@ if [ "$ROT_EXIT" -ne 0 ]; then
   .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
 python scripts/unified_plan.py >> "$LOG" 2>&1
-echo "[$(date +%T)] unified plan exit $?" >> "$LOG"
+UNIFIED_EXIT=$?
+echo "[$(date +%T)] unified plan exit $UNIFIED_EXIT" >> "$LOG"
+if [ "$UNIFIED_EXIT" -ne 0 ]; then
+  .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA一体化执行清单生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
 python scripts/trading_assistant.py >> "$LOG" 2>&1
 python scripts/send_digest_email.py >> "$LOG" 2>&1
 echo "[$(date +%T)] digest email exit $?" >> "$LOG"

@@ -57,14 +57,14 @@ python scripts/rotation_lowfreq_backtest.py --freq M --threshold 0.05 --max-pos 
 
 ### 可选波动率目标叠加（VT）
 
-加 `--vol-target` 后科技腿按 `min(1, 目标波动 / 20日已实现波动)` 缩放（用前复权科技篮子日收益、年化 252），缩出去的部分留现金，银行腿不变；目标波动默认 0.22，可用 `--target-vol` 覆盖：
+加 `--vol-target` 后科技腿按 `min(1, 目标波动 / 20日已实现波动)` 缩放（用前复权科技篮子日收益、年化 252），缩出去的部分转入 511260 国债 ETF（`--cash-residual` 可改回留现金），银行腿不变；目标波动默认 0.22，可用 `--target-vol` 覆盖：
 
 ```bash
 python scripts/rotation_lowfreq_backtest.py --vol-target              # VT22
 python scripts/rotation_lowfreq_backtest.py --vol-target --target-vol 0.15
 ```
 
-当前主策略默认：月度调仓、目标波动 0.22、单票上限 12%，VT 缩出的资金转入 511260 国债 ETF（基金免印花税）。参考（2021-01-01 ~ 2026-11-27，5 万本金）：CAGR 18.54% / 最大回撤 -13.15% / 560 笔。旧版“残差留现金 + 上限 10”为 18.84% / -13.66% / 542 笔，仍可用 `--max-pos 10 --cash-residual` 复跑。
+当前主策略默认：月度调仓、目标波动 0.22、最多 12 只持仓（科技 8 只等权约 12.5%/只，银行按名额补足），VT 缩出的资金转入 511260 国债 ETF（基金免印花税）。参考（2021-01-01 ~ 2026-11-27，5 万本金）：CAGR 18.54% / 最大回撤 -13.15% / 560 笔。旧版“残差留现金 + 上限 10”为 18.84% / -13.66% / 542 笔，仍可用 `--max-pos 10 --cash-residual` 复跑。
 
 ## 每日目标仓位提示
 
@@ -80,11 +80,11 @@ python scripts/rotation_orders.py --force-rebalance   # 手动触发一次可执
 
 ## 一体化执行清单
 
-`scripts/unified_plan.py` 把月度轮动目标、日报价位、当前持仓现金和 DSA 硬规则合成一张买卖执行清单，输出到 `data/unified_plan.md/.json`，并放在邮件最前面。回测结论是：调仓按**次日开盘价**执行收益最高；挂限价等回落或日内择时会把年化从 8.26% 降到约 3%。因此日报价位只用于风险校验和盘中保护，不作为延迟成交的理由。
+`scripts/unified_plan.py` 把月度轮动目标、日报价位、当前持仓现金和 DSA 硬规则合成一张买卖执行清单，输出到 `data/unified_plan.md/.json`，并放在邮件最前面。执行口径固定为**次日开盘价**：日报价位只用于风险校验和盘中保护，不作为延迟成交的理由。该执行层对照测试脚本为 `/tmp/unified_backtest.py`（临时研究文件）。
 
 ## 每日挂单清单接入
 
-`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 先生成轮动目标，再让 `trading_assistant.py` 读取它生成每日挂单建议，最后由 `send_digest_email.py` 把轮动段追加到每晚邮件中，邮件数量不变。
+`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 先生成轮动目标，再生成一体化执行清单，`trading_assistant.py` 和 `send_digest_email.py` 都读取同一份 unified_plan，邮件数量不变。
 
 晚上 20:00 生成目标，使用**当日收盘信号**，按**下一个交易日开盘价**执行。月末最后一个交易日的邮件标注为「月度调仓日（明早开盘执行）」，其它交易日标注为「非调仓日，仅观察，不动作」——这样晚上就能看到目标并挂单。盘中触价邮件读取同一份轮动目标：调仓日只提示目标股买卖价位，非调仓日只做持仓止损/止盈保护，轮动外持仓只保护不加仓。原策略文件已备份在 `backup/pre_rotation/`，标签 `pre-rotation-strategy` 指向迁移前提交。
 

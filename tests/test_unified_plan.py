@@ -1,10 +1,11 @@
 from scripts import unified_plan as up
 
 
-def test_build_plan_buy_and_protect_only():
+def test_build_plan_buy_and_protect_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
     rotation = {
         "as_of": "2026-11-27", "is_rebalance_day": True,
-        "target_shares": {"600036": 300, "601288": 200},
+        "target_shares": {"600036": 300, "601288": 600},
     }
     levels = [
         {"code": "600036", "name": "招商银行", "entry": 42.0, "stop": 40.0, "tp": 46.0},
