@@ -11,7 +11,6 @@ Writes data/unified_plan.json and data/unified_plan.md. Advice only; no orders.
 import argparse
 import json
 import re
-import sqlite3
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -22,8 +21,10 @@ sys.path.insert(0, str(HOME / "scripts"))
 
 from scripts import report_freshness  # noqa: E402
 from scripts.next_day_plan import extract_levels  # noqa: E402
-from scripts.rotation_lowfreq_backtest import should_trade  # noqa: E402
-from src.services.cash_ledger import compute_cash_from_db  # noqa: E402
+from scripts.rotation_lowfreq_backtest import (  # noqa: E402
+    DEFAULT_THRESHOLD, should_trade,
+)
+from scripts.rotation_orders import current_holdings  # noqa: E402
 from src.services.plan_lock import (  # noqa: E402
     apply_locks_to_levels, load_locks, validate_plan,
 )
@@ -37,23 +38,19 @@ def latest_report():
 
 
 def load_account():
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-    try:
-        cash = compute_cash_from_db(con, account_id=1)
-        rows = con.execute(
-            "SELECT symbol, quantity, last_price FROM portfolio_positions "
-            "WHERE account_id=1 AND quantity>0").fetchall()
-        return cash, {c: {"qty": float(q), "price": float(px or 0)} for c, q, px in rows}
-    finally:
-        con.close()
+    """Use the rotation plan's all-account aggregation as the single source."""
+    cash, holdings, prices = current_holdings()
+    return cash, {c: {"qty": qty, "price": float(prices.get(c) or 0)}
+                  for c, qty in holdings.items()}
 
 
 def build_plan(rotation, levels, cash, holdings, max_actions=None):
     targets = rotation.get("target_shares") or {}
     target_values = rotation.get("target_values") or {}
     reference_prices = rotation.get("reference_prices") or {}
-    rebalance = bool(rotation.get("is_rebalance_day"))
-    threshold = float(rotation.get("threshold", 0.05))
+    # Frozen plans are protection-only even if an older file says rebalance.
+    rebalance = bool(rotation.get("is_rebalance_day")) and not rotation.get("gate_status")
+    threshold = float(rotation.get("threshold", DEFAULT_THRESHOLD))
     locks = load_locks(str(LOCK_PATH))
     levels, _ = apply_locks_to_levels(levels, locks)
     level_map = {l["code"]: l for l in levels}
@@ -136,11 +133,13 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
 
 
 def render_markdown(plan, actions):
+    status = plan.get("gate_status") or (
+        "月度调仓日" if plan.get("is_rebalance_day") else "非调仓日，仅持仓保护")
     lines = [
         "## 📊 今日执行清单",
         "",
-        f"状态：{'月度调仓日' if plan.get('is_rebalance_day') else '非调仓日，仅持仓保护'}"
-        + ("（手动触发）" if plan.get("manual_rebalance") else ""),
+        f"状态：{status}"
+        + ("（手动触发）" if plan.get("manual_rebalance") and not plan.get("gate_status") else ""),
         f"组合目标：科技 {plan.get('tech_weight', 0):.1%} / 银行 {plan.get('bank_weight', 0):.1%} / "
         f"国债 {plan.get('bond_weight', 0):.1%} / 现金 {plan.get('cash_weight', 0):.1%}",
         "",
@@ -158,8 +157,17 @@ def render_markdown(plan, actions):
     return "\n".join(lines)
 
 
+def atr_levels(code, reference_price=0.0):
+    """ATR technical stop/take-profit in quote units for a code."""
+    try:
+        from src.notification import NotificationService
+        return NotificationService._technical_levels(code, reference_price)
+    except Exception:
+        return None
+
+
 def fallback_levels_from_report(report, codes, known):
-    """Recover stop levels for low-score holdings from detail paragraphs."""
+    """Recover stop/take-profit levels for low-score holdings from detail text."""
     if not report:
         return []
     text = Path(report).read_text(encoding="utf-8", errors="replace")
@@ -177,9 +185,22 @@ def fallback_levels_from_report(report, codes, known):
         stop_match = (re.search(r"清仓止损位[：:]?\s*([\d.]+)", seg)
                       or re.search(r"([\d.]+)\s*止损位", seg)
                       or re.search(r"跌破\s*([\d.]+)", seg))
-        if stop_match:
-            out.append({"code": code, "name": name_match.group(1) if name_match else code,
-                        "entry": 0.0, "stop": float(stop_match.group(1)), "tp": 0.0})
+        price = 0.0
+        if hasattr(codes, "get"):
+            price = float((codes.get(code) or {}).get("price") or 0)
+        technical = atr_levels(code, price)
+        stop = float(stop_match.group(1)) if stop_match else 0.0
+        tp = 0.0
+        if technical:
+            atr_stop, atr_tp = technical
+            if stop <= 0:
+                stop = atr_stop
+            if atr_tp > max(stop, price):
+                tp = atr_tp
+        if stop <= 0:
+            continue
+        out.append({"code": code, "name": name_match.group(1) if name_match else code,
+                    "entry": 0.0, "stop": stop, "tp": tp})
     return out
 
 

@@ -55,6 +55,21 @@ def test_unified_rotation_with_actions_keeps_authority_clause():
     assert "actions 数组是唯一权威买卖清单" in text
 
 
+def test_frozen_plan_is_not_labelled_authoritative_buy_sell_list():
+    from scripts.trading_assistant import build_trading_assistant_prompts
+
+    rotation = {
+        "as_of": "2026-11-29", "is_rebalance_day": True,
+        "gate_status": "闸门不可用，冻结调仓",
+        "actions": [{"code": "600036", "action": "买入", "quantity": 100}],
+    }
+    text = build_trading_assistant_prompts(
+        {"positions": [], "cash": 1000.0}, [], "2026-11-29", rotation)
+
+    assert "闸门不可用，冻结调仓，本清单只保留持仓保护" in text
+    assert "actions 数组是唯一权威买卖清单" not in text
+
+
 def test_load_portfolio_uses_total_cash_field(monkeypatch):
     import scripts.trading_assistant as ta
 
@@ -65,7 +80,8 @@ def test_load_portfolio_uses_total_cash_field(monkeypatch):
                  "last_price": 42.31, "market_value_base": 8462.0}]}]}
 
     monkeypatch.setattr("src.services.portfolio_service.PortfolioService", DummyPS)
-    monkeypatch.setattr("src.services.cash_ledger.compute_cash_from_db", lambda con, account_id=1: 759.11)
+    monkeypatch.setattr("scripts.rotation_orders.current_holdings",
+                        lambda: (759.11, {}, {}))
     portfolio = ta.load_portfolio()
     assert portfolio["cash"] == 759.11
     assert portfolio["positions"][0]["symbol"] == "600036"

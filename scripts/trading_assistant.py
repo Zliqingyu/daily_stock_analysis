@@ -26,12 +26,10 @@ GUARDRAILS = """## DSA 硬规则（必须遵守，违反即作废）
 
 def load_portfolio():
     sys.path.insert(0, str(HOME))
-    from src.services.cash_ledger import compute_cash_from_db
+    from scripts.rotation_orders import current_holdings
     from src.services.portfolio_service import PortfolioService
     snap = PortfolioService().get_portfolio_snapshot(include_realtime=False)
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-    cash = compute_cash_from_db(con, account_id=1)
-    con.close()
+    cash, _, _ = current_holdings()
     positions = []
     for account in snap.get("accounts") or []:
         for pos in account.get("positions") or []:
@@ -74,7 +72,7 @@ def load_trades(limit=20):
     con.row_factory = sqlite3.Row
     rows = con.execute(
         "SELECT symbol, trade_date, side, quantity, price FROM portfolio_trades "
-        "WHERE account_id=1 ORDER BY trade_date DESC, id DESC LIMIT ?", (limit,)
+        "ORDER BY trade_date DESC, id DESC LIMIT ?", (limit,)
     ).fetchall()
     con.close()
     return [dict(r) for r in rows]
@@ -88,7 +86,10 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
     parts = [f"# DSA 交易助手 · {today}\n", GUARDRAILS, ""]
     parts.append("## 0. 月度轮动目标仓位（最高优先级）\n")
     parts.append(f"```json\n{rotation_text}\n```\n")
-    if "actions" in rotation:
+    if rotation.get("gate_status"):
+        parts.append(f"注意：{rotation['gate_status']}，本清单只保留持仓保护，"
+                     "不得产生任何调仓买卖单；")
+    elif "actions" in rotation:
         parts.append("注意：actions 数组是唯一权威买卖清单；")
     parts.append("其它个股分析只提供执行价位。"
                  "is_rebalance_day=false 时该表仅用于观察，不产生任何买卖单；"

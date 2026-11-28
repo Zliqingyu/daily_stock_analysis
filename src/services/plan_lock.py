@@ -9,6 +9,7 @@ ATR helpers are intentionally dependency-free: they are used for validation
 and can later replace subjective "previous high / round number" targets.
 """
 import json
+import math
 import os
 from typing import Any, Dict, List, Optional
 
@@ -60,6 +61,41 @@ def atr_from_prices(highs: List[float], lows: List[float], closes: List[float], 
 
 def atr_boundaries(entry: float, atr: float, stop_mult: float = 1.5, tp_mult: float = 2.5):
     return round(entry - stop_mult * atr, 4), round(entry + tp_mult * atr, 4)
+
+
+def atr_levels_from_bars(highs, lows, closes, reference_price: float = 0.0):
+    """ATR levels in unadjusted quote units.
+
+    Some daily-bar sources return front-adjusted (qfq) prices.  A reference
+    unadjusted close (usually the portfolio snapshot price) rescales the whole
+    series so the emitted trigger prices match what the user sees in the
+    broker app.  Returns None when data is insufficient or non-finite.
+    """
+    try:
+        closes = [_num(x) for x in closes]
+        highs = [_num(x) for x in highs]
+        lows = [_num(x) for x in lows]
+        if not closes:
+            return None
+        last = closes[-1]
+        if reference_price <= 0 or last <= 0:
+            # qfq bars without a raw reference would emit broker prices that
+            # do not match the quote screen; refuse instead of guessing.
+            return None
+        factor = reference_price / last
+        closes = [x * factor for x in closes]
+        highs = [x * factor for x in highs]
+        lows = [x * factor for x in lows]
+        atr = atr_from_prices(highs, lows, closes)
+        entry = closes[-1]
+        if not all(math.isfinite(x) for x in (atr, entry)) or atr <= 0 or entry <= 0:
+            return None
+        stop, tp = atr_boundaries(entry, atr)
+        if not all(math.isfinite(x) for x in (stop, tp)) or stop <= 0 or tp <= entry:
+            return None
+        return round(stop, 2), round(tp, 2)
+    except (TypeError, ValueError, IndexError):
+        return None
 
 
 def validate_plan(entry: float, stop: float, tp: float, atr: float = 0.0,
