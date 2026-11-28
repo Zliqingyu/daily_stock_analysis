@@ -54,8 +54,10 @@ def load_state():
 
 
 def save_state(state):
+    cutoff = (datetime.now().date() - timedelta(days=7)).isoformat()
+    trimmed = {k: v for k, v in state.items() if k >= cutoff}
     with open(STATE, "w") as f:
-        json.dump(state, f, ensure_ascii=False)
+        json.dump(trimmed, f, ensure_ascii=False)
 
 
 def load_rotation_plan():
@@ -111,9 +113,10 @@ def rotation_scope(plan, held):
         return int(pos.get("qty", 0) or 0) if isinstance(pos, dict) else int(pos or 0)
 
     def allowed(c, t):
-        ideal = float(target_values.get(c, 0))
-        current = qty(c) * float(reference_prices.get(c, 0))
-        return not ideal or not current or should_trade(ideal, current, equity, threshold)
+        ref = float(reference_prices.get(c, 0))
+        ideal = float(target_values.get(c, t * ref))
+        current = qty(c) * ref
+        return should_trade(ideal, current, equity, threshold)
     buy = {c for c, t in targets.items() if t > qty(c) and allowed(c, t)} if rebalance else set()
     sell = {c for c, t in targets.items() if t < qty(c) and allowed(c, t)} if rebalance else set()
     outside = {c for c in held if c not in targets}
@@ -244,15 +247,11 @@ def main():
         held_qty = held.get(code, {}).get("qty")
 
         dec = alert_decisions(l, px, st)
-        if rotation:
-            is_held = code in held
-            if not is_held and code not in rot_buy and code not in rot_sell:
-                continue
-            if dec["buy"] and code not in rot_buy:
-                log(f"轮动过滤 {code}: 非调仓日或非目标股, 抑制买入提醒")
-                dec = dict(dec)
-                dec["buy"] = False
-                dec["reason"] = "轮动目标外"
+        if rotation and code not in rot_buy and dec["buy"]:
+            log(f"轮动过滤 {code}: 非调仓日或非目标股, 抑制买入提醒")
+            dec = dict(dec)
+            dec["buy"] = False
+            dec["reason"] = "轮动目标外"
 
         # 止损优先：一旦触发，当天该码不再出买入提醒，并撤销先前提示。
         if dec["stop"]:

@@ -130,7 +130,7 @@ def main() -> int:
     if target == "CASH" or (safe and target == safe):
         lines.append(f"信号: 动量转负 → 回避风险资产, 建议 {tgt_name}")
     elif switching:
-        lines.append(f"信号: 切换 {hold_name} → {tgt_name}" + (" (周五收盘执行)" if signal_day else " (待本周五确认)"))
+        lines.append(f"信号: 切换 {hold_name} → {tgt_name}" + (" (周最后交易日收盘执行)" if signal_day else " (待下次调仓确认)"))
     else:
         lines.append(f"信号: 继续持有 {tgt_name}, 无调仓")
     if len(result.equity) > 60:

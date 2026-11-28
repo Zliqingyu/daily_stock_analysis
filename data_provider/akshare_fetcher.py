@@ -1641,9 +1641,11 @@ class AkshareFetcher(BaseFetcher):
                 concentration_70=safe_float(latest.get('70集中度')),
             )
             
-            logger.info(f"[筹码分布] {stock_code} 日期={chip.date}: 获利比例={chip.profit_ratio:.1%}, "
-                       f"平均成本={chip.avg_cost}, 90%集中度={chip.concentration_90:.2%}, "
-                       f"70%集中度={chip.concentration_70:.2%}")
+            pct = f"{chip.profit_ratio:.1%}" if chip.profit_ratio is not None else "N/A"
+            c90 = f"{chip.concentration_90:.2%}" if chip.concentration_90 is not None else "N/A"
+            c70 = f"{chip.concentration_70:.2%}" if chip.concentration_70 is not None else "N/A"
+            logger.info(f"[筹码分布] {stock_code} 日期={chip.date}: 获利比例={pct}, "
+                       f"平均成本={chip.avg_cost}, 90%集中度={c90}, 70%集中度={c70}")
             return chip
             
         except Exception as e:

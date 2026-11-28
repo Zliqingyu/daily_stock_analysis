@@ -101,7 +101,7 @@ class TickFlowFetcher(BaseFetcher):
         self.timeout = timeout
         self.priority = self._normalize_priority(priority)
         self.kline_adjust = self._normalize_adjust(
-            kline_adjust or os.getenv("TICKFLOW_KLINE_ADJUST", "none")
+            kline_adjust or os.getenv("TICKFLOW_KLINE_ADJUST", "forward")
         )
         self.batch_daily_enabled = (
             self._parse_bool(os.getenv("TICKFLOW_BATCH_DAILY_ENABLED"), True)

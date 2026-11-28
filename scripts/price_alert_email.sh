@@ -5,7 +5,11 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 source .venv/bin/activate
 set -a; source .env 2>/dev/null; set +a
-# 触价提醒不发给该地址（其它 DSA 邮件不受影响）
-EXCLUDE="${PRICE_ALERT_EXCLUDE:-956895461@qq.com}"
-export EMAIL_RECEIVERS=$(printf '%s' "${EMAIL_RECEIVERS:-}" | tr ',' '\n' | grep -v "^${EXCLUDE}$" | paste -sd, -)
+# 触价提醒排除地址由 .env 的 PRICE_ALERT_EXCLUDE 配置
+EXCLUDE="${PRICE_ALERT_EXCLUDE:-}"
+if [ -n "$EXCLUDE" ]; then
+  export EMAIL_RECEIVERS=$(printf '%s' "${EMAIL_RECEIVERS:-}" | tr ',' '\n' | grep -v "^${EXCLUDE}$" | paste -sd, -)
+else
+  export EMAIL_RECEIVERS="${EMAIL_RECEIVERS:-}"
+fi
 python scripts/price_alert_email.py >> "logs/price_alert_$(date +%Y%m%d).log" 2>&1

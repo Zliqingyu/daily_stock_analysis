@@ -19,10 +19,14 @@ from __future__ import annotations
 import logging
 import os
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, TYPE_CHECKING
 from enum import Enum
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ACTION_LOCKS_PATH = REPO_ROOT / "data" / "action_locks.json"
 
 from src.config import Config, get_config
 from src.enums import ReportType
@@ -1133,7 +1137,7 @@ class NotificationService(
             result,
             report_language=report_language or self._get_report_language(result),
         )
-        locks = load_locks(os.path.expanduser("~/dsa/data/action_locks.json"))
+        locks = load_locks(str(ACTION_LOCKS_PATH))
         return display_advice_with_lock(
             advice, locks, str(getattr(result, "code", "") or ""),
             datetime.now().strftime("%Y-%m-%d"),
@@ -1199,7 +1203,9 @@ class NotificationService(
             from data_provider.tencent_fetcher import TencentFetcher
             import datetime as _dt
             f = TencentFetcher()
-            sym = code if code.startswith(("sh", "sz")) else (f"sh{code}" if code[0] in "56" else f"sz{code}")
+            sym = code if code.startswith(("sh", "sz", "bj")) else (
+                f"bj{code}" if code.startswith(("4", "8", "92")) else
+                f"sh{code}" if code.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{code}")
             df = f._fetch_range(sym, (_dt.date.today() - _dt.timedelta(days=200)).isoformat(),
                                 _dt.date.today().isoformat(), stock_code=sym)
             c = [float(x) for x in df["close"]]
@@ -1287,6 +1293,26 @@ class NotificationService(
                     if m_tp:
                         try:
                             tp_map[code] = float(m_tp.group(1))
+                        except ValueError:
+                            pass
+
+            # Low-score holdings only appear as "name(code) N分" or detail headings;
+            # fill their names and stop levels so they do not lose protection.
+            for m in _re.finditer(r"([一-龥A-Za-z0-9()·]{2,30}?)\((\d{6})\)(?:\s*\*\*)?\s*\d+\s*分", content):
+                name_map.setdefault(m.group(2), m.group(1).strip(" *🟢🟡🟠⚪🔴💚-"))
+            for m in _re.finditer(r"^##\s+[^\n]*?([一-龥A-Za-z0-9()·]{2,30}?)\s*\((\d{6})\)", content, _re.M):
+                name_map.setdefault(m.group(2), m.group(1).strip(" *"))
+            for code in held:
+                if code in stop_map:
+                    continue
+                m_stop = _re.search(
+                    _re.escape(code) + r"[\s\S]{0,400}?(?:清仓止损位[：:]?\s*([\d.]+)|([\d.]+)\s*(?:止损位|止损))",
+                    content)
+                if m_stop:
+                    value = m_stop.group(1) or m_stop.group(2)
+                    if value:
+                        try:
+                            stop_map[code] = float(value)
                         except ValueError:
                             pass
 
@@ -1470,7 +1496,6 @@ class NotificationService(
                 try:
                     dip = float(m_dip.group(1).split("-")[0])
                 except ValueError:
-                    print(f"[DBG] {code} float fail")
                     continue
                 # 间距过滤: 买入位距止损不足3% → 支撑不可靠(一天内可能买完即破), 不出单
                 # RR 过滤: 距离3%但止盈空间赔率不足1.3 同样放弃 (AI Wave 风险收益比纪律)
@@ -3362,7 +3387,7 @@ class NotificationBuilder:
                 r,
                 report_language=report_language,
             )
-            _locks = load_locks(os.path.expanduser("~/dsa/data/action_locks.json"))
+            _locks = load_locks(str(ACTION_LOCKS_PATH))
             display_advice = display_advice_with_lock(
                 display_advice, _locks, str(getattr(r, "code", "") or ""),
                 datetime.now().strftime("%Y-%m-%d"),

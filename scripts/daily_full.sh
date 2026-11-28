@@ -12,6 +12,7 @@ source .venv/bin/activate
 
 # 加载 .env 所有变量到环境（供子进程使用）
 set -a; source .env 2>/dev/null; set +a
+FEISHU_SENDER="${FEISHU_SENDER:-$HOME/pi-plugins/feishu_send.py}"
 
 # 自选股: 优先 watchlist.json, fallback 到 .env STOCK_LIST
 STOCKS=""
@@ -50,23 +51,23 @@ timeout 600 python scripts/rotation_orders.py >> "$LOG" 2>&1
 ROT_EXIT=$?
 echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
 if [ "$ROT_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
 timeout 600 python scripts/unified_plan.py >> "$LOG" 2>&1
 UNIFIED_EXIT=$?
 echo "[$(date +%T)] unified plan exit $UNIFIED_EXIT" >> "$LOG"
 if [ "$UNIFIED_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA一体化执行清单生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA一体化执行清单生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
 timeout 300 python scripts/trading_assistant.py >> "$LOG" 2>&1
 ASSISTANT_EXIT=$?
 echo "[$(date +%T)] trading assistant exit $ASSISTANT_EXIT" >> "$LOG"
 if [ "$ASSISTANT_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA交易助手生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA交易助手生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
 timeout 300 python scripts/send_digest_email.py >> "$LOG" 2>&1
 DIGEST_EXIT=$?
 echo "[$(date +%T)] digest email exit $DIGEST_EXIT" >> "$LOG"
 if [ "$DIGEST_EXIT" -ne 0 ]; then
-  .venv/bin/python /home/kos/pi-plugins/feishu_send.py "⚠️ DSA晚报发送失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA晚报发送失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi

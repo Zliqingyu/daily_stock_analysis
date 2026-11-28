@@ -76,7 +76,7 @@ def integrate_unified_plan(body: str) -> str:
     path = HOME / "data" / "unified_plan.md"
     meta = HOME / "data" / "unified_plan.json"
     if not path.exists():
-        return body
+        return prepend_rotation_orders(body)
     if meta.exists():
         try:
             payload = json.loads(meta.read_text(encoding="utf-8"))

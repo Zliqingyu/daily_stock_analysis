@@ -31,7 +31,10 @@ def fetch_quotes(symbols):
     """腾讯实时: {sym: {price, prev_close, open, high, low, amp}}"""
     if not symbols:
         return {}
-    codes = [s if s.startswith(("sh", "sz")) else (f"sh{s}" if s[0] in "56" else f"sz{s}") for s in symbols]
+    codes = [s if s.startswith(("sh", "sz", "bj")) else
+             (f"bj{s}" if s.startswith(("4", "8", "92")) else
+              f"sh{s}" if s.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{s}")
+             for s in symbols]
     out = {}
     try:
         req = urllib.request.Request(f"https://qt.gtimg.cn/q={','.join(codes)}",
@@ -97,7 +100,7 @@ def extract_levels(report_path):
 
 
 def _ma_status(sym):
-    """9条均线规则的持仓体检: 返回 (状态标签, 明日条件单建议文本) 或 None"""
+    """9条均线规则的持仓体检: 返回 (状态标签, 价格, MA5) 或 None"""
     try:
         sys.path.insert(0, str(Path(__file__).parent.parent))
         from data_provider.base import DataFetcherManager

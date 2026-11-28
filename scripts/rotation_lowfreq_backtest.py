@@ -32,6 +32,12 @@ BOND_CODE = "511260"
 
 
 def should_trade(target_value, current_value, equity, threshold):
+    # Opening a target from cash and clearing a target to cash are always
+    # allowed; the band only filters rebalancing between non-zero weights.
+    if current_value <= 0 and target_value > 0:
+        return True
+    if target_value <= 0 and current_value > 0:
+        return True
     return abs(target_value - current_value) > threshold * equity
 
 

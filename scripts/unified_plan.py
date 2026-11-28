@@ -98,6 +98,8 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                     continue
             else:
                 action, qty, trigger, basis = "卖出", -delta, "次日开盘价执行", "月度轮动目标减仓"
+        elif rebalance and held > 0 and delta == 0 and (stop or tp):
+            action, qty, trigger, basis = "持仓保护", held, "持仓保护", "目标未变，保留止损止盈"
         elif rebalance and delta > 0:
             if ideal and not should_trade(ideal, held * val_px, equity, threshold):
                 continue

@@ -36,8 +36,10 @@ def _save_cache(cache):
 
 def _prefix(code):
     c = str(code or "")
-    if c.startswith(("4", "8")):
+    if c.startswith(("4", "8", "92")):
         return "bj"
+    if c.startswith(("123", "127", "128")):
+        return "sz"
     if c.startswith(("11", "12", "13", "5", "6", "9")):
         return "sh"
     return "sz"

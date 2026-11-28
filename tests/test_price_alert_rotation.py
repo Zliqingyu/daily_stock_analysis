@@ -4,9 +4,11 @@ from scripts.price_alert_email import rotation_scope, load_unified_levels
 
 
 def test_rotation_scope_on_rebalance_day():
-    plan = {"is_rebalance_day": True,
-            "target_shares": {"600036": 0, "601288": 200, "603501": 100}}
-    held = {"600036": 200, "003816": 5700}
+    plan = {"is_rebalance_day": True, "equity": 50_000, "threshold": 0.05,
+            "target_shares": {"600036": 0, "601288": 200, "603501": 100},
+            "target_values": {"600036": 0, "601288": 1600, "603501": 2000},
+            "reference_prices": {"600036": 40, "601288": 8, "603501": 20}}
+    held = {"600036": {"qty": 200}, "003816": {"qty": 5700}}
     rebalance, buy, sell, outside = rotation_scope(plan, held)
     assert rebalance is True
     assert buy == {"601288", "603501"}

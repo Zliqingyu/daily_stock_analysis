@@ -174,10 +174,12 @@ def main():
     cash, current, last_prices = current_holdings()
     prices = {c: float(cl[c].iloc[-1]) for c in codes}
     outside = {c: q for c, q in current.items() if c not in codes}
+    outside_value = sum(q * float(last_prices.get(c, 0) or 0) for c, q in outside.items())
     equity = args.capital or (cash + sum(current.get(c, 0) * prices.get(c, 0) for c in codes)
-                              + sum(q * float(last_prices.get(c, 0) or 0) for c, q in outside.items()))
+                              + outside_value)
+    deploy_equity = max(0.0, equity - outside_value)
     bear = load_market_bear(op.index, args.end)
-    plan = latest_target(op, cl, qfq, tech, bank, equity, 100,
+    plan = latest_target(op, cl, qfq, tech, bank, deploy_equity, 100,
                          args.max_pos, args.target_vol, not args.cash_residual,
                          market_bear=bear)
     out_dir = HOME / "data"
@@ -192,7 +194,8 @@ def main():
             pass
     if args.force_rebalance:
         plan = apply_manual_rebalance(plan)
-    plan["equity"] = round(equity, 2)
+    plan["equity"] = round(deploy_equity, 2)
+    plan["total_equity"] = round(equity, 2)
     plan["threshold"] = args.threshold
     md = build_markdown(plan, current, prices, equity, args.threshold, outside, last_prices)
 
