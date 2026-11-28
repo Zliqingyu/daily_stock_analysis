@@ -15,6 +15,7 @@
 """
 
 import logging
+import os
 import random
 import time
 from threading import BoundedSemaphore, RLock, Thread
@@ -1169,10 +1170,14 @@ class DataFetcherManager:
         efinance = EfinanceFetcher()
         tencent = TencentFetcher()
         akshare = AkshareFetcher()
-        pytdx = PytdxFetcher()      # 通达信数据源（可配 PYTDX_HOST/PYTDX_PORT）
+        optional_fetchers: List[BaseFetcher] = []
+        if os.getenv("PYTDX_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on"):
+            pytdx = PytdxFetcher()  # 通达信数据源（可配 PYTDX_HOST/PYTDX_PORT）
+        else:
+            logger.debug("[数据源初始化] 跳过 PytdxFetcher because PYTDX_ENABLED=false")
+            pytdx = None
         baostock = BaostockFetcher()
         yfinance = YfinanceFetcher()
-        optional_fetchers: List[BaseFetcher] = []
 
         tushare_token = (getattr(config, "tushare_token", None) or "").strip()
         if tushare_token:
@@ -1234,6 +1239,7 @@ class DataFetcherManager:
                 yfinance,
                 *optional_fetchers,
             ]
+            self._fetchers = [f for f in self._fetchers if f is not None]
 
             # 按优先级排序（Tushare 如果配置了 Token 且初始化成功，优先级为 0）
             self._fetchers.sort(key=lambda f: f.priority)
