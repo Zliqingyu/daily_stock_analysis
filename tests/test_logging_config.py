@@ -9,7 +9,11 @@ from src.logging_config import LITELLM_LOGGERS, setup_logging
 
 
 @pytest.fixture(autouse=True)
-def restore_logging_state():
+def restore_logging_state(monkeypatch):
+    # setup_logging() only creates the DEBUG file handler when explicitly opted
+    # in; these tests inspect records from that file, so enable it regardless
+    # of the ambient environment (local .env vs. CI).
+    monkeypatch.setenv("DSA_DEBUG_FILE", "1")
     root_logger = logging.getLogger()
     original_root_level = root_logger.level
     original_handlers = list(root_logger.handlers)

@@ -20,12 +20,29 @@ ensure_litellm_stub()
 
 from src.config import ANSPIRE_LLM_MODEL_DEFAULT, DEFAULT_ALPHASIFT_INSTALL_SPEC, Config
 from src.core.config_manager import ConfigManager
+from src.core.config_registry import get_registered_field_keys
 from src.llm.backend_registry import GENERATION_ONLY_BACKEND_IDS
 from src.services.system_config_service import ConfigConflictError, ConfigImportError, ConfigValidationError, SystemConfigService
 
 
+def _isolate_ambient_web_settings_env() -> Dict[str, str]:
+    """Detach host .env values leaked into os.environ from these unit tests.
+
+    The service merges process-environment Web settings into its effective map
+    (Docker env_file support). CI starts without a .env, so remove those ambient
+    keys here and restore them on teardown to keep both environments identical.
+    """
+    registered_keys = {key.upper() for key in get_registered_field_keys()}
+    removed: Dict[str, str] = {}
+    for key in list(os.environ):
+        if key in registered_keys or key.startswith(("LLM_", "FEISHU_")):
+            removed[key] = os.environ.pop(key)
+    return removed
+
+
 class SystemConfigServiceTestCase(unittest.TestCase):
     def setUp(self) -> None:
+        self._ambient_env = _isolate_ambient_web_settings_env()
         self.temp_dir = tempfile.TemporaryDirectory()
         self.env_path = Path(self.temp_dir.name) / ".env"
         self.env_path.write_text(
@@ -49,6 +66,7 @@ class SystemConfigServiceTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         Config.reset_instance()
         os.environ.pop("ENV_FILE", None)
+        os.environ.update(self._ambient_env)
         self.temp_dir.cleanup()
 
     def _rewrite_env(self, *lines: str) -> None:

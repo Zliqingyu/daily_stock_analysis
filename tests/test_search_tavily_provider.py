@@ -47,6 +47,15 @@ def _fake_tavily_module() -> ModuleType:
 class TestTavilySearchProvider(unittest.TestCase):
     """Tests for Tavily provider-specific request and mapping behavior."""
 
+    def _tavily_only_service(self, **kwargs) -> SearchService:
+        """Keep Tavily as the sole provider (no-key fallbacks are also available)."""
+        service = SearchService(**kwargs)
+        service._providers = [
+            provider for provider in service._providers
+            if isinstance(provider, TavilySearchProvider)
+        ]
+        return service
+
     def _patch_tavily(self, payload):
         _FakeTavilyClient.reset()
         _FakeTavilyClient.response_payload = payload
@@ -141,7 +150,7 @@ class TestTavilySearchProvider(unittest.TestCase):
                         ]
                     }
                 ):
-                    service = SearchService(
+                    service = self._tavily_only_service(
                         tavily_keys=["dummy_key"],
                         searxng_public_instances_enabled=False,
                         news_max_age_days=3,
@@ -192,7 +201,7 @@ class TestTavilySearchProvider(unittest.TestCase):
                 ]
             }
         ):
-            service = SearchService(
+            service = self._tavily_only_service(
                 tavily_keys=["dummy_key"],
                 searxng_public_instances_enabled=False,
                 news_max_age_days=3,
@@ -222,7 +231,7 @@ class TestTavilySearchProvider(unittest.TestCase):
                 ]
             }
         ):
-            service = SearchService(
+            service = self._tavily_only_service(
                 tavily_keys=["dummy_key"],
                 searxng_public_instances_enabled=False,
                 news_max_age_days=3,
@@ -254,7 +263,7 @@ class TestTavilySearchProvider(unittest.TestCase):
                 ]
             }
         ):
-            service = SearchService(
+            service = self._tavily_only_service(
                 tavily_keys=["dummy_key"],
                 searxng_public_instances_enabled=False,
                 news_max_age_days=3,

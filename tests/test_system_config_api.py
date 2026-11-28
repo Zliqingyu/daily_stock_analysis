@@ -31,13 +31,30 @@ from api.v1.schemas.system_config import (
 import src.auth as auth
 from src.config import Config
 from src.core.config_manager import ConfigManager
+from src.core.config_registry import get_registered_field_keys
 from src.services.system_config_service import SystemConfigService
+
+
+def _isolate_ambient_web_settings_env() -> dict[str, str]:
+    """Detach host .env values leaked into os.environ from these API tests.
+
+    The API/service merge process-environment Web settings into the effective
+    config map. CI starts without a .env, so remove ambient keys here and
+    restore them on teardown to keep both environments identical.
+    """
+    registered_keys = {key.upper() for key in get_registered_field_keys()}
+    removed: dict[str, str] = {}
+    for key in list(os.environ):
+        if key in registered_keys or key.startswith(("LLM_", "FEISHU_")):
+            removed[key] = os.environ.pop(key)
+    return removed
 
 
 class SystemConfigApiTestCase(unittest.TestCase):
     """System config API tests in isolation without loading the full app."""
 
     def setUp(self) -> None:
+        self._ambient_env = _isolate_ambient_web_settings_env()
         auth._auth_enabled = None
         auth._session_secret = None
         auth._password_hash_salt = None
@@ -82,6 +99,7 @@ class SystemConfigApiTestCase(unittest.TestCase):
             os.environ.pop("DATABASE_PATH", None)
         else:
             os.environ["DATABASE_PATH"] = self._orig_database_path
+        os.environ.update(self._ambient_env)
         self.temp_dir.cleanup()
 
     @staticmethod

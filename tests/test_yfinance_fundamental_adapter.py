@@ -103,7 +103,11 @@ class TestYfinanceFundamentalAdapter(unittest.TestCase):
         )
         ticker = _build_mock_ticker(info, income_df_with_yoy, cashflow_df, dividends)
 
-        with patch("yfinance.Ticker", return_value=ticker):
+        # Pin "now" so the fixed dividend fixtures stay inside the 365-day TTM window.
+        with patch("yfinance.Ticker", return_value=ticker), patch(
+            "data_provider.yfinance_fundamental_adapter.pd.Timestamp.now",
+            return_value=pd.Timestamp("2026-05-20", tz="America/New_York"),
+        ):
             bundle = YfinanceFundamentalAdapter().get_fundamental_bundle("AAPL")
 
         self.assertEqual(bundle["status"], "partial")
@@ -153,7 +157,10 @@ class TestYfinanceFundamentalAdapter(unittest.TestCase):
             "trailingAnnualDividendRate": 99.0,  # a WRONG fallback we must NOT fall back to
         }
         ticker = _build_mock_ticker(info, dividends=dividends_df)
-        with patch("yfinance.Ticker", return_value=ticker):
+        with patch("yfinance.Ticker", return_value=ticker), patch(
+            "data_provider.yfinance_fundamental_adapter.pd.Timestamp.now",
+            return_value=pd.Timestamp("2026-05-20", tz="America/New_York"),
+        ):
             bundle = YfinanceFundamentalAdapter().get_fundamental_bundle("AAPL")
 
         div = bundle["earnings"]["dividend"]
