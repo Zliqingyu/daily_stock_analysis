@@ -85,6 +85,21 @@ def test_low_score_holding_gets_technical_take_profit(tmp_path, monkeypatch):
     assert actions[0]["take_profit"] == 4.91
 
 
+def test_holding_without_any_report_level_gets_atr_protection(tmp_path, monkeypatch):
+    """A low-score holding with no numeric stop still gets protective levels."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels",
+                        lambda code, price=0: (4.41, 4.91))
+    report = tmp_path / "report.md"
+    report.write_text("⚪ 低分观察（暂无操作价值）: 中国广核(003816) 48分\n",
+                      encoding="utf-8")
+
+    levels = up.fallback_levels_from_report(
+        str(report), {"003816": {"qty": 5700, "price": 4.62}}, set())
+    assert levels[0]["stop"] == 4.41
+    assert levels[0]["tp"] == 4.91
+
+
 def test_atr_take_profit_below_stop_or_price_is_skipped(tmp_path, monkeypatch):
     """Contradictory protective levels must never be emitted."""
     monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (4.41, 4.50))

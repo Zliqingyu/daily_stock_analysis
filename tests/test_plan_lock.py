@@ -159,3 +159,15 @@ def test_display_advice_respects_action_lock():
 
     locks2 = {"600036": {"action": "卖出", "until": "2026-12-27"}}
     assert display_advice_with_lock("买入", locks2, "600036", "2026-11-27") == "卖出锁定（30日）"
+
+
+def test_atr_levels_require_raw_reference_price():
+    from src.services.plan_lock import atr_levels_from_bars
+
+    highs = [10.5] * 20
+    lows = [9.5] * 20
+    closes = [10.0] * 20
+    # No raw reference means qfq units are unverifiable; refuse to quote levels.
+    assert atr_levels_from_bars(highs, lows, closes, reference_price=0) is None
+    levels = atr_levels_from_bars(highs, lows, closes, reference_price=10.0)
+    assert levels and levels[0] < 10.0 < levels[1]

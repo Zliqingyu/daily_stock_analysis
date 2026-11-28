@@ -185,19 +185,22 @@ def fallback_levels_from_report(report, codes, known):
         stop_match = (re.search(r"清仓止损位[：:]?\s*([\d.]+)", seg)
                       or re.search(r"([\d.]+)\s*止损位", seg)
                       or re.search(r"跌破\s*([\d.]+)", seg))
-        if stop_match:
-            stop = float(stop_match.group(1))
-            # LLM detail sections usually name a stop but no take-profit.
-            # Fill only a technically valid TP; the report stop stays authoritative.
-            tp = 0.0
-            price = 0.0
-            if hasattr(codes, "get"):
-                price = float((codes.get(code) or {}).get("price") or 0)
-            technical = atr_levels(code, price)
-            if technical and technical[1] > max(stop, price):
-                tp = technical[1]
-            out.append({"code": code, "name": name_match.group(1) if name_match else code,
-                        "entry": 0.0, "stop": stop, "tp": tp})
+        price = 0.0
+        if hasattr(codes, "get"):
+            price = float((codes.get(code) or {}).get("price") or 0)
+        technical = atr_levels(code, price)
+        stop = float(stop_match.group(1)) if stop_match else 0.0
+        tp = 0.0
+        if technical:
+            atr_stop, atr_tp = technical
+            if stop <= 0:
+                stop = atr_stop
+            if atr_tp > max(stop, price):
+                tp = atr_tp
+        if stop <= 0:
+            continue
+        out.append({"code": code, "name": name_match.group(1) if name_match else code,
+                    "entry": 0.0, "stop": stop, "tp": tp})
     return out
 
 

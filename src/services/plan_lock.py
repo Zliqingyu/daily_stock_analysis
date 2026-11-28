@@ -78,11 +78,14 @@ def atr_levels_from_bars(highs, lows, closes, reference_price: float = 0.0):
         if not closes:
             return None
         last = closes[-1]
-        if reference_price > 0 and last > 0:
-            factor = reference_price / last
-            closes = [x * factor for x in closes]
-            highs = [x * factor for x in highs]
-            lows = [x * factor for x in lows]
+        if reference_price <= 0 or last <= 0:
+            # qfq bars without a raw reference would emit broker prices that
+            # do not match the quote screen; refuse instead of guessing.
+            return None
+        factor = reference_price / last
+        closes = [x * factor for x in closes]
+        highs = [x * factor for x in highs]
+        lows = [x * factor for x in lows]
         atr = atr_from_prices(highs, lows, closes)
         entry = closes[-1]
         if not all(math.isfinite(x) for x in (atr, entry)) or atr <= 0 or entry <= 0:

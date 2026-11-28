@@ -80,7 +80,8 @@ def test_load_portfolio_uses_total_cash_field(monkeypatch):
                  "last_price": 42.31, "market_value_base": 8462.0}]}]}
 
     monkeypatch.setattr("src.services.portfolio_service.PortfolioService", DummyPS)
-    monkeypatch.setattr("src.services.cash_ledger.compute_cash_from_db", lambda con, account_id=1: 759.11)
+    monkeypatch.setattr("scripts.rotation_orders.current_holdings",
+                        lambda: (759.11, {}, {}))
     portfolio = ta.load_portfolio()
     assert portfolio["cash"] == 759.11
     assert portfolio["positions"][0]["symbol"] == "600036"

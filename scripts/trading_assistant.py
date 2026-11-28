@@ -26,12 +26,10 @@ GUARDRAILS = """## DSA 硬规则（必须遵守，违反即作废）
 
 def load_portfolio():
     sys.path.insert(0, str(HOME))
-    from src.services.cash_ledger import compute_cash_from_db
+    from scripts.rotation_orders import current_holdings
     from src.services.portfolio_service import PortfolioService
     snap = PortfolioService().get_portfolio_snapshot(include_realtime=False)
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-    cash = compute_cash_from_db(con, account_id=1)
-    con.close()
+    cash, _, _ = current_holdings()
     positions = []
     for account in snap.get("accounts") or []:
         for pos in account.get("positions") or []:
@@ -74,7 +72,7 @@ def load_trades(limit=20):
     con.row_factory = sqlite3.Row
     rows = con.execute(
         "SELECT symbol, trade_date, side, quantity, price FROM portfolio_trades "
-        "WHERE account_id=1 ORDER BY trade_date DESC, id DESC LIMIT ?", (limit,)
+        "ORDER BY trade_date DESC, id DESC LIMIT ?", (limit,)
     ).fetchall()
     con.close()
     return [dict(r) for r in rows]
