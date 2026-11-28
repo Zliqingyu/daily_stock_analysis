@@ -1855,6 +1855,8 @@ class AkshareFetcher(BaseFetcher):
                     pct = float(pct_values.iloc[idx])
                 except (TypeError, ValueError):
                     pct = None
+                if pct is not None and not np.isfinite(pct):
+                    pct = None
 
             # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
             if pd.isna(current_price) or pd.isna(pre_close) or current_price in ['-'] or pre_close in ['-'] or amount == 0:

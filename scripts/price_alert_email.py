@@ -102,15 +102,20 @@ def rotation_scope(plan, held):
     from scripts.rotation_lowfreq_backtest import should_trade
     targets = plan.get("target_shares") or {}
     target_values = plan.get("target_values") or {}
+    reference_prices = plan.get("reference_prices") or {}
     equity = float(plan.get("equity") or 0)
     threshold = float(plan.get("threshold", 0.05))
     rebalance = bool(plan.get("is_rebalance_day"))
+    def qty(c):
+        pos = held.get(c) or {}
+        return int(pos.get("qty", 0) or 0) if isinstance(pos, dict) else int(pos or 0)
+
     def allowed(c, t):
         ideal = float(target_values.get(c, 0))
-        current = held.get(c, 0)
+        current = qty(c) * float(reference_prices.get(c, 0))
         return not ideal or not current or should_trade(ideal, current, equity, threshold)
-    buy = {c for c, t in targets.items() if t > held.get(c, 0) and allowed(c, t)} if rebalance else set()
-    sell = {c for c, t in targets.items() if t < held.get(c, 0) and allowed(c, t)} if rebalance else set()
+    buy = {c for c, t in targets.items() if t > qty(c) and allowed(c, t)} if rebalance else set()
+    sell = {c for c, t in targets.items() if t < qty(c) and allowed(c, t)} if rebalance else set()
     outside = {c for c in held if c not in targets}
     return rebalance, buy, sell, outside
 
@@ -308,15 +313,20 @@ def main():
         return 0
     body = "\n".join(f"- {t}" for t in triggers)
     log(f"触发 {len(triggers)} 条:\n" + body)
-    save_locks(str(ACTION_LOCKS), action_locks)
-    save_state(state)
     try:
         from src.config import Config
         from src.notification_sender.email_sender import EmailSender
-        ok = EmailSender(Config._load_from_env()).send_to_email(body, subject=f"📈 触价提醒 ({now:%H:%M}) {len(triggers)}条")
-        log(f"邮件发送: {'成功' if ok else '失败'}")
+        ok = EmailSender(Config._load_from_env()).send_to_email(
+            body, subject=f"📈 触价提醒 ({now:%H:%M}) {len(triggers)}条")
     except Exception as e:
         log(f"邮件发送异常: {e}")
+        return 1
+    if not ok:
+        log("邮件发送失败, 本轮状态未落盘, 下轮重试")
+        return 1
+    save_locks(str(ACTION_LOCKS), action_locks)
+    save_state(state)
+    log("邮件发送: 成功")
     return 0
 
 

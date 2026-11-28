@@ -130,7 +130,8 @@ def build_markdown(plan, current, prices, equity, threshold, outside, last_price
         delta = target - held
         px = float(prices.get(code, 0))
         action = "观察"
-        if plan["is_rebalance_day"] and delta and should_trade(target * px, held * px, equity, threshold):
+        ideal = float((plan.get("target_values") or {}).get(code, target * px))
+        if plan["is_rebalance_day"] and delta and should_trade(ideal, held * px, equity, threshold):
             if delta < 0:
                 action = f"卖出 {-delta} 股"
                 sells.append((code, -delta))

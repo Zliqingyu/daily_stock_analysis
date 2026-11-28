@@ -37,6 +37,19 @@ def test_unified_levels_are_loaded(tmp_path, monkeypatch):
     assert levels[0]["entry"] == 42.0
 
 
+def test_rotation_scope_reads_dict_holdings():
+    plan = {"is_rebalance_day": True, "threshold": 0.05, "equity": 50_000,
+            "target_shares": {"600036": 300, "601288": 200},
+            "target_values": {"600036": 12_000, "601288": 2_000}}
+    held = {"600036": {"qty": 100, "cost": 42.0}}
+    rebalance, buy, sell, outside = rotation_scope(plan, held)
+    assert rebalance is True
+    assert "600036" in buy
+    assert "601288" in buy
+    assert not sell
+    assert outside == set()
+
+
 def test_rotation_scope_without_plan():
     rebalance, buy, sell, outside = rotation_scope(None, {"600036": 200})
     assert rebalance is None

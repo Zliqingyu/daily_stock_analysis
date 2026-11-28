@@ -81,8 +81,9 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         entry = float(lvl.get("entry") or price or reference_prices.get(code, 0) or 0)
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
-        warnings = validate_plan(entry, stop, tp) if entry and stop and tp else []
+        warnings = validate_plan(entry, stop, tp)
         val_px = price or entry
+        budget_px = float(reference_prices.get(code) or entry or 0)
         ideal = float(target_values.get(code, target * val_px))
 
         if outside or (not rebalance and held > 0):
@@ -104,9 +105,9 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                 action, qty = "暂缓", delta
                 basis = "点位不满足硬规则：" + "; ".join(warnings)
             else:
-                affordable = int(max(0, available_cash) * 0.95 // (entry * 100)) * 100
+                affordable = int(max(0, available_cash) * 0.95 // (budget_px * 100)) * 100 if budget_px else 0
                 qty = min(qty, affordable)
-                available_cash -= qty * entry
+                available_cash -= qty * budget_px
         else:
             continue
         if qty <= 0 and action not in ("暂缓",):

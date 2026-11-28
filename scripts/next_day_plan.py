@@ -84,12 +84,13 @@ def extract_levels(report_path):
         seg = text[m.start(): line_end if line_end != -1 else len(text)]
 
         def grab(label, seg=seg):
-            mm = re.search(label + r"[：:]?\s*([\d.]+)元", seg)
+            mm = re.search(label + r"[：:]?\s*([\d.]+)\s*元?", seg)
             return float(mm.group(1)) if mm else 0.0
 
         entry = grab("回落买入位") or grab("理想建仓位") or grab("买入区间") or 0
-        stop = grab("清仓止损位")
-        tp = grab("全部止盈位") or grab("目标位")
+        stop = grab("清仓止损位") or grab("止损位")
+        tp = (grab("全部止盈位") or grab("目标位") or
+              grab("减仓离场位") or grab("持仓者减仓位"))
         out.append({"name": name, "code": code, "action": action,
                     "score": score, "entry": entry, "stop": stop, "tp": tp})
     return out

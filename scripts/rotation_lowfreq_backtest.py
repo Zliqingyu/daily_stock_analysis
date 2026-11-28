@@ -65,8 +65,8 @@ def build_panel(codes, start, end):
         opens[code] = raw["open"]
         closes[code] = raw["close"]
         qfq[code] = load_bars(code, warm, end, adjust="qfq")["close"]
-    op = pd.concat(opens, axis=1).dropna()
-    cl = pd.concat(closes, axis=1).reindex(op.index)
+    op = pd.concat(opens, axis=1).dropna(how="all").ffill()
+    cl = pd.concat(closes, axis=1).reindex(op.index).ffill()
     cl_qfq = pd.concat(qfq, axis=1).reindex(op.index).ffill()
     return op, cl, cl_qfq
 
@@ -77,9 +77,8 @@ def load_market_bear(index, end):
         df = ak.stock_zh_index_daily_em(symbol="sh000300")
         df["date"] = pd.to_datetime(df["date"])
         close = df.set_index("date")["close"].astype(float).sort_index()
-        close = close.reindex(index).ffill()
         bear = (close < close.rolling(200).mean()) & (close < close.rolling(120).mean())
-        return bear.fillna(False)
+        return bear.reindex(index).ffill().fillna(False)
     except Exception:
         return pd.Series(False, index=index)
 
