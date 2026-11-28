@@ -1454,6 +1454,10 @@ class StockAnalysisPipeline:
                 query_id,
                 trend_result=trend_result,
             )
+            # Summary grouping needs the real holding flag; otherwise held low-score
+            # names fall into "低分观察" and lose their stop/take-profit guidance.
+            if result is not None:
+                result.held = bool(self._portfolio_position_for(portfolio_context, code).get("held"))
             record_llm_run(
                 success=bool(result and getattr(result, "success", True)),
                 model=getattr(result, "model_used", None) if result else getattr(agent_result, "model", None),
