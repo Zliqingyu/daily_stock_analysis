@@ -7,7 +7,7 @@ before the decision dashboard and mails only that block.
 import json
 import os
 import smtplib
-from datetime import datetime
+from datetime import datetime, date
 import sys
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -36,7 +36,8 @@ def append_rotation_orders(digest: str) -> str:
     if meta.exists():
         try:
             plan = json.loads(meta.read_text(encoding="utf-8"))
-            if plan.get("as_of") != datetime.now().strftime("%Y-%m-%d"):
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
                 return digest.rstrip() + "\n\n> ⚠️ 轮动目标未更新（as_of=" \
                     + str(plan.get("as_of")) + "），今日不参考。\n"
         except Exception:

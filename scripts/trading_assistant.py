@@ -9,6 +9,7 @@ panel.py uses.
 import json
 import sqlite3
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -129,9 +130,14 @@ def main():
     portfolio = load_portfolio()
     trades = load_trades()
     rotation = load_rotation_plan()
-    if rotation and rotation.get("as_of") != today:
-        print(f"WARN: rotation plan as_of={rotation.get('as_of')} != {today}, ignoring stale plan")
-        rotation = None
+    if rotation:
+        try:
+            as_of = datetime.strptime(rotation["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                raise ValueError("stale")
+        except Exception:
+            print(f"WARN: rotation plan as_of={rotation.get('as_of')} is stale, ignoring")
+            rotation = None
     text = build_trading_assistant_prompts(portfolio, trades, today, rotation)
     out = HOME / "reports" / f"trading_assistant_{today.replace('-', '')}.md"
     out.write_text(text, encoding="utf-8")
