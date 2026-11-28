@@ -72,42 +72,40 @@ def prepend_rotation_orders(body: str) -> str:
 
 
 def integrate_unified_plan(body: str) -> str:
-    """Put the single authoritative execution table inside the dashboard."""
+    """Replace the duplicated summary with one execution table in the dashboard."""
     path = HOME / "data" / "unified_plan.md"
     meta = HOME / "data" / "unified_plan.json"
     if not path.exists():
         return body
-    warning = ""
     if meta.exists():
         try:
             payload = json.loads(meta.read_text(encoding="utf-8"))
             plan = payload.get("rotation") or payload
             as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
             if (date.today() - as_of).days > 4:
-                warning = "> ⚠️ 一体化执行清单过期（as_of=" + str(plan.get("as_of")) + "），今日不参考。\n\n"
+                return body
         except Exception:
-            warning = "> ⚠️ 一体化执行清单解析失败，今日不参考。\n\n"
+            return body
     section = path.read_text(encoding="utf-8", errors="replace").strip()
-    if warning:
-        return warning + body
-    section = section.replace("## ✅ 一体化买卖执行清单（最高优先级）",
-                              "## ✅ 今日执行清单（唯一权威）", 1)
-    note = "> 下方「分析结果摘要」与个股详情只作为数据依据和执行价位参考，不作为独立买卖指令。\n\n"
     lines = body.splitlines()
+    # Drop the old duplicated decision list.
+    for idx, line in enumerate(lines):
+        if "分析结果摘要" in line:
+            end = idx + 1
+            while end < len(lines) and not lines[end].startswith("## "):
+                end += 1
+            del lines[idx:end]
+            break
     insert_at = None
     for idx, line in enumerate(lines):
         if line.startswith("# 🎯"):
             insert_at = idx + 1
             break
     if insert_at is None:
-        for idx, line in enumerate(lines):
-            if "分析结果摘要" in line:
-                insert_at = idx
-                break
-    if insert_at is None:
-        return section + "\n\n---\n\n" + note + body
-    new_lines = lines[:insert_at] + ["", section, "", note.rstrip()] + lines[insert_at:]
-    return "\n".join(new_lines)
+        lines = [section] + lines
+    else:
+        lines[insert_at:insert_at] = ["", section]
+    return "\n".join(lines)
 
 
 def main(receivers=None):

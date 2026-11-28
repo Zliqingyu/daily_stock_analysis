@@ -94,7 +94,7 @@ def build_plan(rotation, levels, cash, holdings, max_actions=12):
 
 def render_markdown(plan, actions):
     lines = [
-        "## ✅ 一体化买卖执行清单（最高优先级）",
+        "## ✅ 今日执行清单",
         f"- 基准日期：{plan.get('as_of', '')} 收盘",
         f"- 状态：**{'月度调仓日' if plan.get('is_rebalance_day') else '非调仓日，仅持仓保护'}**"
         + ("（手动触发）" if plan.get("manual_rebalance") else ""),
@@ -110,8 +110,6 @@ def render_markdown(plan, actions):
         lines.append(
             f"| {a['code']} | {a['name']} | {a['action']} | {a['quantity']} | {a['trigger']} | "
             f"{a['stop'] or '—'} | {a['take_profit'] or '—'} | {a['basis']} | {a['invalid_if']} |")
-    lines += ["", "> 回测结论：调仓按次日开盘执行收益最高；挂限价等回落或日内择时均会明显拉低收益。"
-              "日报价位只用于风险校验和盘中保护，不作为延迟成交的理由。"]
     return "\n".join(lines)
 
 
