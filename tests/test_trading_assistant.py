@@ -55,6 +55,21 @@ def test_unified_rotation_with_actions_keeps_authority_clause():
     assert "actions 数组是唯一权威买卖清单" in text
 
 
+def test_frozen_plan_is_not_labelled_authoritative_buy_sell_list():
+    from scripts.trading_assistant import build_trading_assistant_prompts
+
+    rotation = {
+        "as_of": "2026-11-29", "is_rebalance_day": True,
+        "gate_status": "闸门不可用，冻结调仓",
+        "actions": [{"code": "600036", "action": "买入", "quantity": 100}],
+    }
+    text = build_trading_assistant_prompts(
+        {"positions": [], "cash": 1000.0}, [], "2026-11-29", rotation)
+
+    assert "闸门不可用，冻结调仓，本清单只保留持仓保护" in text
+    assert "actions 数组是唯一权威买卖清单" not in text
+
+
 def test_load_portfolio_uses_total_cash_field(monkeypatch):
     import scripts.trading_assistant as ta
 

@@ -16,6 +16,7 @@ A股自选股智能分析系统 - 通知层
 """
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import time
@@ -59,7 +60,9 @@ from src.schemas.decision_action import (
     display_operation_advice_for_result,
 )
 from bot.models import BotMessage
-from src.services.plan_lock import display_advice_with_lock, load_locks
+from src.services.plan_lock import (
+    atr_levels_from_bars, display_advice_with_lock, load_locks,
+)
 from src.utils.sanitize import sanitize_diagnostic_text
 from src.utils.data_processing import (
     signal_attribution_has_content,
@@ -1188,8 +1191,8 @@ class NotificationService(
     )
 
     @staticmethod
-    def _ma_check(code: str):
-        """均线体检: 拉日线算 MA5/10/20/60, 判定 R2-R4 状态。失败返回 None。"""
+    def _recent_daily_bars(code: str, days: int = 200):
+        """Recent raw daily OHLC for a six-digit A-share code; None on failure."""
         try:
             import sys as _sys
             from pathlib import Path as _P
@@ -1198,13 +1201,51 @@ class NotificationService(
                 _sys.path.insert(0, root)
             from data_provider.tencent_fetcher import TencentFetcher
             import datetime as _dt
-            f = TencentFetcher()
-            sym = code if code.startswith(("sh", "sz", "bj")) else (
-                f"bj{code}" if code.startswith(("4", "8", "92")) else
-                f"sz{code}" if code.startswith(("123", "127", "128")) else
-                f"sh{code}" if code.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{code}")
-            df = f._fetch_range(sym, (_dt.date.today() - _dt.timedelta(days=200)).isoformat(),
-                                _dt.date.today().isoformat(), stock_code=sym)
+            df = TencentFetcher().get_daily_data(
+                code, (_dt.date.today() - _dt.timedelta(days=days)).isoformat(),
+                _dt.date.today().isoformat())
+            if df is None or df.empty:
+                return None
+            return df
+        except Exception:
+            return None
+
+    @staticmethod
+    @functools.lru_cache(maxsize=64)
+    def _atr_levels_cached(code: str, reference_price: float, day: str):
+        try:
+            df = NotificationService._recent_daily_bars(code)
+            if df is None:
+                return None
+            return atr_levels_from_bars(
+                [float(x) for x in df["high"]],
+                [float(x) for x in df["low"]],
+                [float(x) for x in df["close"]],
+                reference_price=float(reference_price or 0),
+            )
+        except Exception:
+            return None
+
+    @staticmethod
+    def _technical_levels(code: str, reference_price: float = 0.0):
+        """ATR(14) protective stop/take-profit in unadjusted quote units.
+
+        Tencent returns qfq bars; a current unadjusted reference price rescales
+        the whole series so trigger prices match the broker screen.  Results
+        are cached for one calendar day to avoid repeated HTTP calls when the
+        report and execution-plan paths both need the same holding.
+        """
+        import datetime as _dt
+        return NotificationService._atr_levels_cached(
+            code, float(reference_price or 0), _dt.date.today().isoformat())
+
+    @staticmethod
+    def _ma_check(code: str):
+        """均线体检: 拉日线算 MA5/10/20/60, 判定 R2-R4 状态。失败返回 None。"""
+        try:
+            df = NotificationService._recent_daily_bars(code)
+            if df is None:
+                return None
             c = [float(x) for x in df["close"]]
             if len(c) < 65:
                 return None
@@ -1267,7 +1308,7 @@ class NotificationService(
                 code = "".join(c for c in r.symbol if c.isdigit())
                 if not code or (r.quantity or 0) <= 0:
                     continue
-                held[code] = (r.symbol, int(r.quantity), 0)  # stop_loss 从数据库无法获取
+                held[code] = (r.symbol, int(r.quantity), 0, float(r.last_price or 0))
 
             # 从报告的决策仪表盘摘要里反向提取: 名称 + 止损位
             # 行格式: 🟡 **中国广核(003816)**: 持有 | 评分 59 | 看多 | ... 止损 清仓止损位：4.05元（...）
@@ -1340,7 +1381,7 @@ class NotificationService(
 
             sell_lines = []
             r4_codes: set = set()
-            for code, (name, qty, stop) in held.items():
+            for code, (name, qty, stop, ref_px) in held.items():
                 disp = name_map.get(code) or name
                 stop = stop_map.get(code, 0)
                 # FIX (2026-09-22): 低分持仓没有独立摘要行 (被合并进"低分观察"),
@@ -1362,6 +1403,20 @@ class NotificationService(
                             stop = float(m_st.group(1))
                         except ValueError:
                             pass
+                # 低分持仓常无摘要行 → 用技术 ATR 保护位兜底; LLM 点位优先。
+                # 本地变量兜底, 不改写 stop_map/tp_map (买入/补低仍只用 LLM 点位)。
+                tp = tp_map.get(code, 0)
+                stop_from_atr = tp_from_atr = False
+                if stop <= 0 or tp <= 0:
+                    levels = self._technical_levels(code, ref_px)
+                    if levels:
+                        atr_stop, atr_tp = levels
+                        if stop <= 0:
+                            stop, stop_from_atr = atr_stop, True
+                        if tp <= 0 and atr_tp > stop:
+                            tp, tp_from_atr = atr_tp, True
+                stop_label = "（技术保护位(ATR)）" if stop_from_atr else ""
+                tp_label = "（技术保护位(ATR)）" if tp_from_atr else ""
                 # 均线体检 (9条规则 R2-R4): 2026-09-17 起停用 (用户要求,
                 # 报告纯LLM口径; ma_check 函数保留以便日后恢复)
                 ma_info = None
@@ -1406,18 +1461,19 @@ class NotificationService(
                                 break
                             except ValueError:
                                 pass
+                tp_text = f"；止盈 {tp:.2f} 元{tp_label}" if tp > 0 else ""
                 if reduce_px > 0 and stop > 0 and reduce_px > stop and qty >= 200:
                     half = max(int(qty // 2 // 100) * 100, 100)
                     limit_sell = round(stop * 0.98, 2)
                     sell_lines.append(
                         f"- {disp}：减仓单——触发价 {reduce_px} 元，委托价 {reduce_px:.2f} 元，卖出 {half} 股（半仓）；"
-                        f"保护：跌破 {stop} 元触发，委托价 {limit_sell} 元卖出全部"
-                        f"（有效期1个交易日）")
+                        f"保护：跌破 {stop:.2f} 元{stop_label}触发，委托价 {limit_sell} 元卖出全部"
+                        f"（有效期1个交易日）{tp_text}")
                 elif stop > 0:
                     limit_sell = round(stop * 0.98, 2)
                     sell_lines.append(
-                        f"- {disp}：条件卖单——触发价 {stop} 元，委托价 {limit_sell} 元，卖出 {qty} 股"
-                        f"（有效期1个交易日）")
+                        f"- {disp}：条件卖单——触发价 {stop:.2f} 元{stop_label}，委托价 {limit_sell} 元，卖出 {qty} 股"
+                        f"（有效期1个交易日）{tp_text}")
                 else:
                     # 均线正常但无 LLM 止损位 → 用 MA10 作保护位 (R4 提前防守)
                     if ma_info:
@@ -1479,7 +1535,7 @@ class NotificationService(
 
             # 持有股回落买入单: 有回落买入位的持仓股, 小仓位(风险预算一半)补低
             dip_lines = []
-            for code, (name, qty, _ignored) in held.items():
+            for code, (name, qty, *_ignored) in held.items():
                 stop = stop_map.get(code, 0)
                 disp = name_map.get(code) or name
                 if not disp:

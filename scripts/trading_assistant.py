@@ -88,7 +88,10 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
     parts = [f"# DSA 交易助手 · {today}\n", GUARDRAILS, ""]
     parts.append("## 0. 月度轮动目标仓位（最高优先级）\n")
     parts.append(f"```json\n{rotation_text}\n```\n")
-    if "actions" in rotation:
+    if rotation.get("gate_status"):
+        parts.append(f"注意：{rotation['gate_status']}，本清单只保留持仓保护，"
+                     "不得产生任何调仓买卖单；")
+    elif "actions" in rotation:
         parts.append("注意：actions 数组是唯一权威买卖清单；")
     parts.append("其它个股分析只提供执行价位。"
                  "is_rebalance_day=false 时该表仅用于观察，不产生任何买卖单；"

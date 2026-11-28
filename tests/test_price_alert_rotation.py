@@ -26,6 +26,20 @@ def test_rotation_scope_non_rebalance_suppresses_buys():
     assert outside == {"600036"}
 
 
+def test_rotation_scope_frozen_plan_suppresses_intraday_trades():
+    plan = {"is_rebalance_day": True, "gate_status": "闸门不可用，冻结调仓",
+            "equity": 50_000, "threshold": 0.05,
+            "target_shares": {"601288": 200},
+            "target_values": {"601288": 1600},
+            "reference_prices": {"601288": 8}}
+    held = {"601288": {"qty": 0}, "003816": {"qty": 5700}}
+    rebalance, buy, sell, outside = rotation_scope(plan, held)
+    assert rebalance is False
+    assert buy == set()
+    assert sell == set()
+    assert outside == {"003816"}
+
+
 def test_unified_levels_are_loaded(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()

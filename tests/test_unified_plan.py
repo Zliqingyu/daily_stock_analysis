@@ -67,6 +67,37 @@ def test_buy_with_stop_above_entry_stays_deferred_without_take_profit(tmp_path, 
     assert actions[0]["action"] == "暂缓"
 
 
+def test_low_score_holding_gets_technical_take_profit(tmp_path, monkeypatch):
+    """A held low-score stock with only a report stop still gets a TP level."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (4.41, 4.91))
+    report = tmp_path / "report.md"
+    report.write_text("## ⚪ 中国广核 (003816)\n- 理由: 跌破4.45清仓。\n",
+                      encoding="utf-8")
+
+    levels = up.fallback_levels_from_report(str(report), ["003816"], set())
+    assert levels[0]["stop"] == 4.45
+    assert levels[0]["tp"] == 4.91
+
+    actions = up.build_plan({"is_rebalance_day": False}, levels, 50_000,
+                            {"003816": {"qty": 5700, "price": 4.62}})
+    assert actions[0]["action"] == "持仓保护"
+    assert actions[0]["take_profit"] == 4.91
+
+
+def test_atr_take_profit_below_stop_or_price_is_skipped(tmp_path, monkeypatch):
+    """Contradictory protective levels must never be emitted."""
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (4.41, 4.50))
+    report = tmp_path / "report.md"
+    report.write_text("## ⚪ 中国广核 (003816)\n- 理由: 跌破4.45清仓。\n",
+                      encoding="utf-8")
+
+    levels = up.fallback_levels_from_report(
+        str(report), {"003816": {"qty": 5700, "price": 4.62}}, set())
+    assert levels[0]["stop"] == 4.45
+    assert levels[0]["tp"] == 0.0
+
+
 def test_render_markdown_is_clean():
     md = up.render_markdown(
         {"as_of": "2026-11-27", "is_rebalance_day": False,
@@ -77,3 +108,24 @@ def test_render_markdown_is_clean():
     assert "非调仓日" in md
     assert "唯一权威" not in md
     assert "不作为独立买卖指令" not in md
+
+
+def test_frozen_plan_shows_gate_status_and_no_buy_sell_actions(tmp_path, monkeypatch):
+    """A gate freeze must survive even if an older plan says rebalance day."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    rotation = {
+        "as_of": "2026-11-29", "is_rebalance_day": True,
+        "gate_status": "闸门不可用，冻结调仓", "gate_policy": "freeze",
+        "target_shares": {"600036": 300, "601288": 100},
+        "target_values": {"600036": 12_600, "601288": 750},
+        "reference_prices": {"600036": 42, "601288": 7.5},
+    }
+    levels = [{"code": "600036", "name": "招商银行", "entry": 42, "stop": 40, "tp": 46}]
+    holdings = {"600036": {"qty": 100, "price": 42.5}}
+
+    actions = up.build_plan(rotation, levels, 50_000, holdings)
+    md = up.render_markdown(rotation, actions)
+
+    assert "闸门不可用，冻结调仓" in md
+    assert all(a["action"] == "持仓保护" for a in actions)
+    assert not any(a["action"] in ("买入", "卖出", "暂缓") for a in actions)

@@ -23,6 +23,7 @@ sys.path.insert(0, str(HOME))
 sys.path.insert(0, str(HOME / "scripts"))
 
 from scripts import report_freshness  # noqa: E402
+from scripts.rotation_lowfreq_backtest import DEFAULT_THRESHOLD  # noqa: E402
 
 LOG = HOME / "logs" / f"price_alert_{datetime.now():%Y%m%d}.log"
 STATE = os.path.expanduser("~/.price_alert_state.json")
@@ -108,8 +109,10 @@ def rotation_scope(plan, held):
     target_values = plan.get("target_values") or {}
     reference_prices = plan.get("reference_prices") or {}
     equity = float(plan.get("equity") or 0)
-    threshold = float(plan.get("threshold", 0.05))
-    rebalance = bool(plan.get("is_rebalance_day"))
+    threshold = float(plan.get("threshold", DEFAULT_THRESHOLD))
+    # A frozen plan may still carry a stale is_rebalance_day from an older
+    # writer; freeze must suppress intraday rotation trades too.
+    rebalance = bool(plan.get("is_rebalance_day")) and not plan.get("gate_status")
     def qty(c):
         pos = held.get(c) or {}
         return int(pos.get("qty", 0) or 0) if isinstance(pos, dict) else int(pos or 0)
@@ -163,13 +166,11 @@ def tencent_quotes(codes):
 
 def portfolio():
     """(持仓{sym:{qty,cost}}, 可用现金) — 持仓来自PortfolioService, 现金来自事件重放"""
-    import sqlite3
-    from src.services.cash_ledger import compute_cash_from_db
     from src.services.portfolio_service import PortfolioService
+    from scripts.rotation_orders import current_holdings
     snap = PortfolioService().get_portfolio_snapshot(include_realtime=False)
-    con = sqlite3.connect(f"file:{HOME / 'data' / 'stock_analysis.db'}?mode=ro", uri=True)
-    cash = compute_cash_from_db(con, account_id=1)
-    con.close()
+    # Same all-active-account cash source as rotation/unified plans.
+    cash, _, _ = current_holdings()
     held = {}
     for a in (snap.get("accounts") or []):
         for p in (a.get("positions") or []):
