@@ -195,15 +195,18 @@ class YfinanceFetcher(BaseFetcher):
         logger.debug(f"调用 yfinance.download({yf_code}, {start_date}, {end_date})")
 
         try:
-            # 使用 yfinance 下载数据
+            # 使用 yfinance 下载数据 (end is exclusive)
+            end_exclusive = (pd.Timestamp(end_date) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
             df = yf.download(
                 tickers=yf_code,
                 start=start_date,
-                end=end_date,
+                end=end_exclusive,
                 progress=False,  # 禁止进度条
                 auto_adjust=True,  # 自动调整价格（复权）
                 multi_level_index=True
             )
+
+            df = df[df.index <= pd.Timestamp(end_date)]
 
             # 筛选出 yf_code 的列, 避免多只股票数据混淆
             if isinstance(df.columns, pd.MultiIndex) and len(df.columns) > 1:

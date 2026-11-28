@@ -15,6 +15,7 @@
 """
 
 import logging
+import os
 import random
 import time
 from threading import BoundedSemaphore, RLock, Thread
@@ -290,7 +291,7 @@ def is_kc_cy_stock(code: str) -> bool:
     Both have a ±20% limit.
     """
     c = (code or "").strip().split(".")[0]
-    return c.startswith("688") or c.startswith("30")
+    return c.startswith(("688", "689", "30"))
 
 
 def canonical_stock_code(code: str) -> str:
@@ -888,7 +889,7 @@ class DataFetcherManager:
 
                 fetcher = TickFlowFetcher(
                     api_key=api_key,
-                    kline_adjust=getattr(config, "tickflow_kline_adjust", "none"),
+                    kline_adjust=getattr(config, "tickflow_kline_adjust", "forward"),
                     batch_daily_enabled=getattr(config, "tickflow_batch_daily_enabled", True),
                     batch_size=getattr(config, "tickflow_batch_size", 100),
                     priority=getattr(config, "tickflow_priority", 2),
@@ -1154,6 +1155,7 @@ class DataFetcherManager:
           4. YfinanceFetcher (Priority 4)
         """
         from src.config import get_config
+        config = get_config()  # load .env before fetcher classes read priority env vars
         from .efinance_fetcher import EfinanceFetcher
         from .tencent_fetcher import TencentFetcher
         from .akshare_fetcher import AkshareFetcher
@@ -1169,10 +1171,14 @@ class DataFetcherManager:
         efinance = EfinanceFetcher()
         tencent = TencentFetcher()
         akshare = AkshareFetcher()
-        pytdx = PytdxFetcher()      # 通达信数据源（可配 PYTDX_HOST/PYTDX_PORT）
+        optional_fetchers: List[BaseFetcher] = []
+        if os.getenv("PYTDX_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on"):
+            pytdx = PytdxFetcher()  # 通达信数据源（可配 PYTDX_HOST/PYTDX_PORT）
+        else:
+            logger.debug("[数据源初始化] 跳过 PytdxFetcher because PYTDX_ENABLED=false")
+            pytdx = None
         baostock = BaostockFetcher()
         yfinance = YfinanceFetcher()
-        optional_fetchers: List[BaseFetcher] = []
 
         tushare_token = (getattr(config, "tushare_token", None) or "").strip()
         if tushare_token:
@@ -1194,7 +1200,7 @@ class DataFetcherManager:
             optional_fetchers.append(
                 TickFlowFetcher(
                     api_key=tickflow_api_key,
-                    kline_adjust=getattr(config, "tickflow_kline_adjust", "none"),
+                    kline_adjust=getattr(config, "tickflow_kline_adjust", "forward"),
                     batch_daily_enabled=getattr(config, "tickflow_batch_daily_enabled", True),
                     batch_size=getattr(config, "tickflow_batch_size", 100),
                     priority=getattr(config, "tickflow_priority", 2),
@@ -1234,6 +1240,7 @@ class DataFetcherManager:
                 yfinance,
                 *optional_fetchers,
             ]
+            self._fetchers = [f for f in self._fetchers if f is not None]
 
             # 按优先级排序（Tushare 如果配置了 Token 且初始化成功，优先级为 0）
             self._fetchers.sort(key=lambda f: f.priority)

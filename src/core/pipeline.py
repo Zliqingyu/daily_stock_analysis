@@ -796,6 +796,7 @@ class StockAnalysisPipeline:
 
             # Step 7.7: price_position fallback
             if result:
+                result.held = bool(self._portfolio_position_for(portfolio_context, code).get("held"))
                 fill_price_position_if_needed(result, trend_result, realtime_quote)
                 action_source_advice = getattr(result, "operation_advice", None)
                 stabilize_decision_with_structure(result, trend_result, fundamental_context)
@@ -989,7 +990,8 @@ class StockAnalysisPipeline:
 
         # Issue #234：盘中分析使用实时 OHLC 与趋势 MA 覆盖 today。
         # 防护条件：trend_result.ma5 > 0 表示 MA 计算已成功且数据量充足。
-        if realtime_quote and trend_result and trend_result.ma5 > 0:
+        if (realtime_quote and not getattr(realtime_quote, "is_stale", False)
+                and trend_result and trend_result.ma5 > 0):
             price = getattr(realtime_quote, 'price', None)
             if price is not None and price > 0:
                 yesterday_close = None
@@ -1002,9 +1004,10 @@ class StockAnalysisPipeline:
                 source = getattr(realtime_quote, 'source', None)
                 source_name = getattr(source, 'value', source)
                 source_name = str(source_name) if source_name is not None else 'unknown'
-                open_p = getattr(realtime_quote, 'open_price', None) or getattr(
-                    realtime_quote, 'pre_close', None
-                ) or yesterday_close or orig_today.get('open') or price
+                open_p = (getattr(realtime_quote, 'open_price', None)
+                          or orig_today.get('open')
+                          or getattr(realtime_quote, 'pre_close', None)
+                          or yesterday_close or price)
                 high_p = getattr(realtime_quote, 'high', None) or price
                 low_p = getattr(realtime_quote, 'low', None) or price
                 vol = getattr(realtime_quote, 'volume', None)
@@ -1454,6 +1457,10 @@ class StockAnalysisPipeline:
                 query_id,
                 trend_result=trend_result,
             )
+            # Summary grouping needs the real holding flag; otherwise held low-score
+            # names fall into "低分观察" and lose their stop/take-profit guidance.
+            if result is not None:
+                result.held = bool(self._portfolio_position_for(portfolio_context, code).get("held"))
             record_llm_run(
                 success=bool(result and getattr(result, "success", True)),
                 model=getattr(result, "model_used", None) if result else getattr(agent_result, "model", None),
@@ -1487,7 +1494,7 @@ class StockAnalysisPipeline:
                         missing,
                     )
             # chip_structure fallback (Issue #589), before save_analysis_history
-            if result and chip_data is not None:
+            if result:
                 normalize_chip_structure_availability(result, chip_data)
 
             # price_position fallback (same as non-agent path Step 7.7)
@@ -1817,6 +1824,10 @@ class StockAnalysisPipeline:
         positions = data.get("positions") if isinstance(data.get("positions"), dict) else {}
         digits = "".join(ch for ch in str(code) if ch.isdigit())
         pos = positions.get(digits) or positions.get(str(code))
+        if not pos:
+            flat_symbol = "".join(ch for ch in str(data.get("symbol") or "") if ch.isdigit())
+            if data.get("quantity") and flat_symbol == digits:
+                pos = data
         if pos:
             out = dict(pos)
             out["held"] = True

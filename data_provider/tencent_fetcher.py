@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
@@ -27,6 +28,10 @@ class TencentFetcher(BaseFetcher):
 
     name = "TencentFetcher"
     priority = 0
+    try:
+        priority = int(os.getenv("TENCENT_PRIORITY", "0"))
+    except ValueError:
+        pass
     allow_empty_daily_data = True
 
     _KLINE_ENDPOINT = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"

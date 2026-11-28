@@ -541,6 +541,7 @@ class AkshareFetcher(BaseFetcher):
             api_elapsed = _time.time() - api_start
 
             if df is not None and not df.empty:
+                df.attrs["volume_unit"] = "lots"
                 logger.info(f"[API返回] ak.stock_zh_a_hist 成功: {len(df)} 行, 耗时 {api_elapsed:.2f}s")
                 return df
             else:
@@ -690,6 +691,7 @@ class AkshareFetcher(BaseFetcher):
             
             # 记录返回数据摘要
             if df is not None and not df.empty:
+                df.attrs["volume_unit"] = "lots"
                 logger.info(f"[API返回] ak.fund_etf_hist_em 成功: 返回 {len(df)} 行数据, 耗时 {api_elapsed:.2f}s")
                 logger.info(f"[API返回] 列名: {list(df.columns)}")
                 logger.info(f"[API返回] 日期范围: {df['日期'].iloc[0]} ~ {df['日期'].iloc[-1]}")
@@ -895,9 +897,13 @@ class AkshareFetcher(BaseFetcher):
         # 重命名列
         df = df.rename(columns=column_mapping)
         
+        # 东方财富成交量单位为手，统一换算为股
+        if df.attrs.get("volume_unit") == "lots" and "volume" in df.columns:
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce") * 100
+
         # 添加股票代码列
         df['code'] = stock_code
-        
+
         # 只保留需要的列
         keep_cols = ['code'] + STANDARD_COLUMNS
         existing_cols = [col for col in keep_cols if col in df.columns]
@@ -1641,9 +1647,11 @@ class AkshareFetcher(BaseFetcher):
                 concentration_70=safe_float(latest.get('70集中度')),
             )
             
-            logger.info(f"[筹码分布] {stock_code} 日期={chip.date}: 获利比例={chip.profit_ratio:.1%}, "
-                       f"平均成本={chip.avg_cost}, 90%集中度={chip.concentration_90:.2%}, "
-                       f"70%集中度={chip.concentration_70:.2%}")
+            pct = f"{chip.profit_ratio:.1%}" if chip.profit_ratio is not None else "N/A"
+            c90 = f"{chip.concentration_90:.2%}" if chip.concentration_90 is not None else "N/A"
+            c70 = f"{chip.concentration_70:.2%}" if chip.concentration_70 is not None else "N/A"
+            logger.info(f"[筹码分布] {stock_code} 日期={chip.date}: 获利比例={pct}, "
+                       f"平均成本={chip.avg_cost}, 90%集中度={c90}, 70%集中度={c70}")
             return chip
             
         except Exception as e:
@@ -1836,18 +1844,28 @@ class AkshareFetcher(BaseFetcher):
         name_col = next((c for c in ['名称', '股票名称','name','name'] if c in df.columns), None)
         close_col = next((c for c in ['最新价', '最新价', 'close','lastPrice'] if c in df.columns), None)
         pre_close_col = next((c for c in ['昨收', '昨日收盘', 'pre_close','lastClose'] if c in df.columns), None)
-        amount_col = next((c for c in ['成交额', '成交额', 'amount','amount'] if c in df.columns), None) 
-        
+        amount_col = next((c for c in ['成交额', '成交额', 'amount','amount'] if c in df.columns), None)
+        pct_col = next((c for c in ['涨跌幅', 'change_pct', 'pct_chg'] if c in df.columns), None)
+        pct_values = df[pct_col] if pct_col else None
+
         limit_up_count = 0
         limit_down_count = 0
         up_count = 0
         down_count = 0
         flat_count = 0
 
-        for code, name, current_price, pre_close, amount in zip(
+        for idx, (code, name, current_price, pre_close, amount) in enumerate(zip(
             df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
-        ):
-            
+        )):
+            pct = None
+            if pct_values is not None and idx < len(pct_values):
+                try:
+                    pct = float(pct_values.iloc[idx])
+                except (TypeError, ValueError):
+                    pct = None
+                if pct is not None and not np.isfinite(pct):
+                    pct = None
+
             # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
             if pd.isna(current_price) or pd.isna(pre_close) or current_price in ['-'] or pre_close in ['-'] or amount == 0:
                 continue
@@ -1876,23 +1894,31 @@ class AkshareFetcher(BaseFetcher):
             limit_up_price_Tolerance = round(abs(pre_close * (1 + ratio) - limit_up_price), 10)
             limit_down_price_Tolerance = round(abs(pre_close * (1 - ratio) - limit_down_price), 10)
 
-            # C. 精确比对
-            if current_price > 0 :
-                is_limit_up = (current_price > 0) and (abs(current_price - limit_up_price) <= limit_up_price_Tolerance)
-                is_limit_down = (current_price > 0) and (abs(current_price - limit_down_price) <= limit_down_price_Tolerance)
-
-                if is_limit_up:
-                    limit_up_count += 1
-                if is_limit_down:
-                    limit_down_count += 1
-
-                if current_price > pre_close:
-                    up_count += 1
-                elif current_price < pre_close:
-                    down_count += 1
+            # C. 精确比对：优先用数据源自带的涨跌幅（已按除权参考价计算）
+            if current_price > 0:
+                # Limit detection uses rounded limit prices; pct only guards
+                # ex-right/new-listing rows whose percent is outside the rule.
+                sane_pct = pct is None or abs(pct) <= ratio * 100 + 2
+                if sane_pct:
+                    if abs(current_price - limit_up_price) <= limit_up_price_Tolerance:
+                        limit_up_count += 1
+                    if abs(current_price - limit_down_price) <= limit_down_price_Tolerance:
+                        limit_down_count += 1
+                if pct is not None:
+                    if pct > 0:
+                        up_count += 1
+                    elif pct < 0:
+                        down_count += 1
+                    else:
+                        flat_count += 1
                 else:
-                    flat_count += 1
-                
+                    if current_price > pre_close:
+                        up_count += 1
+                    elif current_price < pre_close:
+                        down_count += 1
+                    else:
+                        flat_count += 1
+
         # 统计数量
         stats = {
             'up_count': up_count,

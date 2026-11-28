@@ -139,14 +139,14 @@ def _has_gotify_base_url(value: Optional[str]) -> bool:
 
 def normalize_tickflow_kline_adjust(value: Optional[str]) -> str:
     """Normalize TickFlow daily K-line adjustment mode."""
-    normalized = (value or "none").strip().lower()
+    normalized = (value or "forward").strip().lower()
     if normalized in TICKFLOW_KLINE_ADJUST_VALUES:
         return normalized
     logger.warning(
-        "Invalid TICKFLOW_KLINE_ADJUST=%r; falling back to none",
+        "Invalid TICKFLOW_KLINE_ADJUST=%r; falling back to forward",
         value,
     )
-    return "none"
+    return "forward"
 
 
 def parse_prompt_cache_diagnostics_level(value: Optional[str]) -> str:
@@ -872,7 +872,7 @@ class Config:
     hithink_api_key: Optional[str] = None          # 同花顺扶摇 API (fuyao.aicubes.cn)
     hithink_priority: int = 2                       # 同花顺源优先级 (2=兜底位, 低于免费源)
     tickflow_api_key: Optional[str] = None
-    tickflow_kline_adjust: str = "none"
+    tickflow_kline_adjust: str = "forward"
     tickflow_priority: int = 2
     tickflow_batch_daily_enabled: bool = True
     tickflow_batch_size: int = 100
@@ -1787,6 +1787,7 @@ class Config:
             feishu_folder_token=os.getenv('FEISHU_FOLDER_TOKEN'),
             tushare_token=os.getenv('TUSHARE_TOKEN'),
             hithink_api_key=os.getenv('HITHINK_FINANCE_API_KEY'),
+            hithink_priority=parse_env_int(os.getenv('HITHINK_PRIORITY'), 2, field_name='HITHINK_PRIORITY', minimum=0),
             tickflow_api_key=os.getenv('TICKFLOW_API_KEY'),
             tickflow_kline_adjust=normalize_tickflow_kline_adjust(os.getenv('TICKFLOW_KLINE_ADJUST')),
             tickflow_priority=parse_env_int(os.getenv('TICKFLOW_PRIORITY'), 2, field_name='TICKFLOW_PRIORITY', minimum=0),

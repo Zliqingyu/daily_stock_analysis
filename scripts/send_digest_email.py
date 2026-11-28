@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Send one short email containing only the order lists.
+"""Send the full DSA report email in the original format, plus rotation plan.
 
-The full DSA report stays on disk; this script extracts the 挂单清单 block
-before the decision dashboard and mails only that block.
+Keeps the original subject/body format produced by EmailSender and appends the
+monthly rotation target section when it is fresh.
 """
-import os
-import smtplib
+import json
 import sys
-from email.mime.text import MIMEText
+from datetime import datetime, date
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -26,50 +25,98 @@ def extract_digest_from_report(text: str) -> str:
     return "今日无挂单清单"
 
 
-def load_env():
-    env = {}
-    path = HOME / ".env"
-    if path.exists():
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if "=" in line and not line.strip().startswith("#"):
-                k, v = line.strip().split("=", 1)
-                env.setdefault(k, v.strip().strip('"').strip("'"))
-    return env
+def append_rotation_orders(digest: str) -> str:
+    path = HOME / "data" / "rotation_orders.md"
+    meta = HOME / "data" / "rotation_orders.json"
+    if not path.exists():
+        return digest
+    if meta.exists():
+        try:
+            plan = json.loads(meta.read_text(encoding="utf-8"))
+            if "rotation" in plan:
+                plan = plan["rotation"]
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                return digest.rstrip() + "\n\n> ⚠️ 轮动目标未更新（as_of=" \
+                    + str(plan.get("as_of")) + "），今日不参考。\n"
+        except Exception:
+            return digest.rstrip() + "\n\n> ⚠️ 轮动目标解析失败，今日不参考。\n"
+    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    if not section:
+        return digest
+    return digest.rstrip() + "\n\n" + section + "\n"
 
 
-def smtp_host(sender: str) -> str:
-    domain = sender.split("@")[-1].lower() if "@" in sender else ""
-    if "qq.com" in domain:
-        return "smtp.qq.com"
-    if "163.com" in domain:
-        return "smtp.163.com"
-    if "gmail.com" in domain:
-        return "smtp.gmail.com"
-    return "smtp.163.com"
+def prepend_rotation_orders(body: str) -> str:
+    """Put the integrated execution plan at the very top of the report email."""
+    unified = HOME / "data" / "unified_plan.md"
+    path = unified if unified.exists() else HOME / "data" / "rotation_orders.md"
+    meta = HOME / "data" / "unified_plan.json" if unified.exists() else HOME / "data" / "rotation_orders.json"
+    if not path.exists():
+        return body
+    if meta.exists():
+        try:
+            plan = json.loads(meta.read_text(encoding="utf-8"))
+            if "rotation" in plan:
+                plan = plan["rotation"]
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                return "> ⚠️ 轮动目标未更新（as_of=" + str(plan.get("as_of")) + "），今日不参考。\n\n---\n\n" + body
+        except Exception:
+            return "> ⚠️ 轮动目标解析失败，今日不参考。\n\n---\n\n" + body
+    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    if not section:
+        return body
+    return section + "\n\n---\n\n" + body
 
 
-def main():
-    reports = sorted((HOME / "reports").glob("report_*.md"), key=lambda p: p.stat().st_mtime)
+def integrate_unified_plan(body: str) -> str:
+    """Insert the copy-friendly execution list into the dashboard, keep the summary."""
+    path = HOME / "data" / "unified_plan.md"
+    meta = HOME / "data" / "unified_plan.json"
+    if not path.exists():
+        return prepend_rotation_orders(body)
+    if meta.exists():
+        try:
+            payload = json.loads(meta.read_text(encoding="utf-8"))
+            plan = payload.get("rotation") or payload
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                return "> ⚠️ 一体化执行清单过期（as_of=" + str(plan.get("as_of")) + "）\n\n" + body
+        except Exception:
+            return "> ⚠️ 一体化执行清单解析失败\n\n" + body
+    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    lines = body.splitlines()
+    insert_at = None
+    for idx, line in enumerate(lines):
+        if line.startswith("# 🎯"):
+            insert_at = idx + 1
+            break
+    if insert_at is None:
+        return section + "\n\n" + body
+    lines[insert_at:insert_at] = ["", section]
+    return "\n".join(lines)
+
+
+def main(receivers=None, allow_stale=False):
+    reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
+                      if not p.name.startswith("report_alphasift_")),
+                     key=lambda p: p.stat().st_mtime)
     if not reports:
         print("no report found")
         return 1
-    digest = extract_digest_from_report(reports[-1].read_text(encoding="utf-8", errors="replace"))
-    env = load_env()
-    sender = env.get("EMAIL_SENDER", "")
-    password = env.get("EMAIL_PASSWORD", "")
-    receivers = [r.strip() for r in env.get("EMAIL_RECEIVERS", "").split(",") if r.strip()]
-    if not sender or not password or not receivers:
-        print("email config incomplete")
+    report = reports[-1]
+    if not allow_stale and date.today().strftime("%Y%m%d") not in report.name:
+        print(f"stale report {report.name}, skip")
         return 1
-    msg = MIMEText(digest, "plain", "utf-8")
-    msg["Subject"] = f"DSA 挂单清单 {reports[-1].stem.replace('report_', '')}"
-    msg["From"] = sender
-    msg["To"] = ",".join(receivers)
-    with smtplib.SMTP_SSL(smtp_host(sender), 465, timeout=20) as server:
-        server.login(sender, password)
-        server.sendmail(sender, receivers, msg.as_string())
-    print("sent", len(digest), "chars")
-    return 0
+    body = report.read_text(encoding="utf-8", errors="replace")
+    body = integrate_unified_plan(body)
+    sys.path.insert(0, str(HOME))
+    from src.config import Config
+    from src.notification_sender.email_sender import EmailSender
+    ok = EmailSender(Config._load_from_env()).send_to_email(body, receivers=receivers)
+    print("sent" if ok else "send failed", len(body), "chars")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

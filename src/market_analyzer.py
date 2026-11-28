@@ -15,6 +15,8 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+
+from src.core.trading_calendar import get_effective_trading_date
 from inspect import getattr_static
 from typing import Optional, Dict, Any, List
 
@@ -428,7 +430,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         Returns:
             MarketOverview: 市场概览数据对象
         """
-        today = datetime.now().strftime('%Y-%m-%d')
+        today = get_effective_trading_date(self.region).strftime('%Y-%m-%d')
         overview = MarketOverview(date=today)
         
         # 1. 获取主要指数行情（按 region 切换 A 股/美股）
@@ -1280,7 +1282,14 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         else:
             data_quality = "partial"
 
-        score = int(round(breadth_score * 0.45 + index_score * 0.35 + limit_score * 0.20))
+        weights = {"breadth": 0.45, "index": 0.35, "limit": 0.20}
+        available = [k for k, v in dimensions.items() if v["available"]]
+        total_weight = sum(weights[k] for k in available)
+        if total_weight > 0:
+            score = int(round(
+                sum(dimensions[k]["score"] * weights[k] for k in available) / total_weight))
+        else:
+            score = 50
         if self._get_review_language() == "en":
             if score >= 70:
                 label = "risk-on"
@@ -1650,6 +1659,8 @@ Output the report content directly, no extra commentary.
                 market_mood = self._get_market_mood_text("strong_up", template_language)
             elif mood_index.change_pct > 0:
                 market_mood = self._get_market_mood_text("mild_up", template_language)
+            elif mood_index.change_pct == 0:
+                market_mood = self._get_market_mood_text("range", template_language)
             elif mood_index.change_pct > -1:
                 market_mood = self._get_market_mood_text("mild_down", template_language)
             else:

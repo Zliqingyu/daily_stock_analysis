@@ -195,12 +195,8 @@ class TushareFetcher(BaseFetcher):
         """
         config = get_config()
 
-        if config.tushare_token and self._api is not None:
-            # Token 配置且 API 初始化成功，提升为最高优先级
-            logger.info("✅ 检测到 TUSHARE_TOKEN 且 API 初始化成功，Tushare 数据源优先级提升为最高 (Priority -1)")
-            return -1
-
-        # Token 未配置或 API 初始化失败，保持默认优先级
+        # Tushare daily bars are unadjusted; keep it behind qfq sources even
+        # when a token is configured.
         return 2
 
     def is_available(self) -> bool:
@@ -400,7 +396,7 @@ class TushareFetcher(BaseFetcher):
         # Regular stocks
         # Shanghai: 600xxx, 601xxx, 603xxx, 605xxx, 688xxx (STAR Market)
         # Shenzhen: 000xxx, 001xxx, 002xxx, 003xxx, 300xxx, 301xxx (ChiNext)
-        if code.startswith(('600', '601', '603', '605', '688')):
+        if code.startswith(('600', '601', '603', '605', '688', '689')):
             return f"{code}.SH"
         elif code.startswith(('000', '001', '002', '003', '300', '301')):
             return f"{code}.SZ"
@@ -763,7 +759,7 @@ class TushareFetcher(BaseFetcher):
                 price=price,
                 change_pct=round(change_pct, 2),
                 change_amount=round(change_amount, 2),
-                volume=safe_int(row['volume']) // 100,  # 转换为手
+                volume=safe_int(row['volume']),
                 amount=safe_float(row['amount']),
                 high=safe_float(row['high']),
                 low=safe_float(row['low']),
@@ -878,7 +874,7 @@ class TushareFetcher(BaseFetcher):
             # 若实盘的时候使用 则使用其他可以实盘获取的数据源 akshare、efinance
             if use_realtime:
                 try:
-                    df = self._call_api_with_rate_limit("rt_k", ts_code='3*.SZ,6*.SH,0*.SZ,92*.BJ')
+                    df = self._call_api_with_rate_limit("rt_k", ts_code='3*.SZ,6*.SH,0*.SZ,43*.BJ,83*.BJ,87*.BJ,88*.BJ,92*.BJ')
                     if df is not None and not df.empty:
                         return self._calc_market_stats(df)
                     
@@ -901,7 +897,7 @@ class TushareFetcher(BaseFetcher):
                 try:
                     df = self._call_api_with_rate_limit(
                         "daily",
-                        ts_code='3*.SZ,6*.SH,0*.SZ,92*.BJ',
+                        ts_code='3*.SZ,6*.SH,0*.SZ,43*.BJ,83*.BJ,87*.BJ,88*.BJ,92*.BJ',
                         start_date=last_date,
                         end_date=last_date,
                     )

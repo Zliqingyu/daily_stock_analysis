@@ -7,7 +7,7 @@
       现任持仓有 2% 缓冲带防反复横跳; 信号日次日收盘成交。
 
 数据: 走 DataFetcherManager 全链 (efinance→akshare→hithink→pytdx...)
-推送: pi-feishu-bridge/feishu_send.py (与晨报 watchdog 同通道)
+推送: pi-plugins/feishu_send.py (与晨报 watchdog 同通道)
 cron: 08:37 由 scripts/morning_briefing.sh 兜底调用 (失败不阻塞主报)
 """
 
@@ -43,7 +43,7 @@ PARAMS_LOOKBACK = 60
 PARAMS_TOP_N = 1
 PARAMS_BUFFER = 2.0
 
-FEISHU_SENDER = Path.home() / "pi-feishu-bridge" / "feishu_send.py"
+FEISHU_SENDER = Path.home() / "pi-plugins" / "feishu_send.py"
 
 
 def fetch_closes(manager) -> dict[str, "pd.Series"]:
@@ -69,12 +69,14 @@ def fetch_closes(manager) -> dict[str, "pd.Series"]:
 
 def main() -> int:
     import pandas as pd
+    import akshare as ak
     from src.core.etf_rotation import (
         RotationParams,
         is_rebalance_day,
         latest_ranking,
         prepare_closes,
         run_backtest,
+        select_holdings,
     )
     from data_provider.base import DataFetcherManager
 
@@ -99,13 +101,17 @@ def main() -> int:
     model_now = result.final_holdings[0] if result.final_holdings else (safe or "CASH")
 
     # 下一交易日是否为调仓执行日 (每周最后交易日发信号, 次日成交)
-    nxt = closes.index.searchsorted(asof) + 1
-    next_session = closes.index[nxt] if nxt < len(closes.index) else asof
+    try:
+        cal = pd.to_datetime(ak.tool_trade_date_hist_sina()["trade_date"])
+        future = cal[cal > pd.Timestamp(asof)]
+        next_session = future.iloc[0] if len(future) else pd.Timestamp(asof)
+    except Exception:
+        next_session = pd.Timestamp(asof)
     signal_day = is_rebalance_day(asof, next_session, "weekly")
 
-    # 模型"应当"持有谁: 排名第一且动量>0, 否则 safe/cash
-    top_code = ranking.index[0] if len(ranking) and pd.notna(ranking.iloc[0]) else None
-    target = top_code if (top_code and ranking.iloc[0] > 0) else (safe or "CASH")
+    # 模型"应当"持有谁: 与回测引擎一致, 含 2% 切换缓冲
+    picked = select_holdings(ranking, tuple(result.final_holdings), params)
+    target = picked[0] if picked else (safe or "CASH")
     switching = target != model_now
 
     lines = [f"🔄 ETF轮动信号 ({asof.date()})"]
@@ -124,7 +130,7 @@ def main() -> int:
     if target == "CASH" or (safe and target == safe):
         lines.append(f"信号: 动量转负 → 回避风险资产, 建议 {tgt_name}")
     elif switching:
-        lines.append(f"信号: 切换 {hold_name} → {tgt_name}" + (" (周五收盘执行)" if signal_day else " (待本周五确认)"))
+        lines.append(f"信号: 切换 {hold_name} → {tgt_name}" + (" (周最后交易日收盘执行)" if signal_day else " (待下次调仓确认)"))
     else:
         lines.append(f"信号: 继续持有 {tgt_name}, 无调仓")
     if len(result.equity) > 60:

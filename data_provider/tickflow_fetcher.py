@@ -101,7 +101,7 @@ class TickFlowFetcher(BaseFetcher):
         self.timeout = timeout
         self.priority = self._normalize_priority(priority)
         self.kline_adjust = self._normalize_adjust(
-            kline_adjust or os.getenv("TICKFLOW_KLINE_ADJUST", "none")
+            kline_adjust or os.getenv("TICKFLOW_KLINE_ADJUST", "forward")
         )
         self.batch_daily_enabled = (
             self._parse_bool(os.getenv("TICKFLOW_BATCH_DAILY_ENABLED"), True)
@@ -208,12 +208,14 @@ class TickFlowFetcher(BaseFetcher):
         return raw_df.copy()
 
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        raw = self._coerce_frame(df)
+        # Reset a possibly duplicated source index before using row positions.
+        raw = self._coerce_frame(df).reset_index(drop=True)
         if raw.empty:
             return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
 
+        raw_dates = self._extract_date_series(raw)
         normalized = pd.DataFrame()
-        normalized["date"] = self._extract_date_series(raw)
+        normalized["date"] = raw_dates
         normalized["code"] = normalize_stock_code(stock_code)
         for column in ("open", "high", "low", "close", "amount"):
             normalized[column] = pd.to_numeric(raw.get(column), errors="coerce")
@@ -221,16 +223,20 @@ class TickFlowFetcher(BaseFetcher):
         # TickFlow daily volume is in lots for A-shares; project standard is shares.
         normalized["volume"] = self._cn_lots_to_shares(raw.get("volume"))
 
-        if "pct_chg" in raw.columns:
-            normalized["pct_chg"] = pd.to_numeric(raw["pct_chg"], errors="coerce")
-        elif "change_pct" in raw.columns:
-            normalized["pct_chg"] = self._ratio_series_to_percent(raw["change_pct"])
+        # Carry the source row position so pct values follow retained rows even
+        # when the raw order is shuffled or some rows are dropped below.
+        normalized["_source_row"] = raw.index
+        normalized = normalized.dropna(subset=["date", "close", "volume"])
+        normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
+        if "pct_chg" in raw.columns or "change_pct" in raw.columns:
+            if "pct_chg" in raw.columns:
+                source = pd.to_numeric(raw["pct_chg"], errors="coerce")
+            else:
+                source = self._ratio_series_to_percent(raw["change_pct"])
+            normalized["pct_chg"] = source.reindex(normalized["_source_row"]).to_numpy()
         else:
             close = pd.to_numeric(normalized["close"], errors="coerce")
             normalized["pct_chg"] = close.pct_change().fillna(0.0) * 100.0
-
-        normalized = normalized.dropna(subset=["date", "close", "volume"])
-        normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
         return normalized[["code", *STANDARD_COLUMNS]]
 
     @staticmethod
@@ -266,14 +272,14 @@ class TickFlowFetcher(BaseFetcher):
 
     @staticmethod
     def _normalize_adjust(value: Optional[str]) -> str:
-        normalized = (value or "none").strip().lower()
+        normalized = (value or "forward").strip().lower()
         if normalized in _SUPPORTED_KLINE_ADJUSTS:
             return normalized
         logger.warning(
-            "Invalid TICKFLOW_KLINE_ADJUST=%r; falling back to none",
+            "Invalid TICKFLOW_KLINE_ADJUST=%r; falling back to forward",
             value,
         )
-        return "none"
+        return "forward"
 
     @classmethod
     def _ratio_to_percent(cls, value: Any) -> Optional[float]:
@@ -543,15 +549,20 @@ class TickFlowFetcher(BaseFetcher):
         return (symbol.upper(), start_date, end_date, self.kline_adjust)
 
     def _get_daily_cache(self, cache_key: Tuple[str, str, str, str]) -> Optional[pd.DataFrame]:
+        now_date = datetime.now(timezone.utc).date().isoformat()
         with self._daily_cache_lock:
             cached = self._daily_cache.get(cache_key)
             if cached is not None:
+                if cache_key[2] >= now_date and monotonic() - float(cached.attrs.get("cached_at", 0)) > 300:
+                    return None
                 return cached.copy()
         return None
 
     def _set_daily_cache(self, cache_key: Tuple[str, str, str, str], df: pd.DataFrame) -> None:
         with self._daily_cache_lock:
-            self._daily_cache[cache_key] = self._coerce_frame(df)
+            frame = self._coerce_frame(df)
+            frame.attrs["cached_at"] = monotonic()
+            self._daily_cache[cache_key] = frame
 
     def _capability_available(self, capability: str) -> bool:
         now = monotonic()
@@ -1025,13 +1036,17 @@ class TickFlowFetcher(BaseFetcher):
                 low = self._safe_float(quote.get("low")) or 0.0
                 amplitude = (high - low) / prev_close * 100
 
+            pct = self._ratio_to_percent(ext.get("change_pct"))
+            if pct is None and prev_close:
+                pct = (current - prev_close) / prev_close * 100
+
             results.append(
                 {
                     "code": code,
                     "name": name,
                     "current": current,
                     "change": change,
-                    "change_pct": self._ratio_to_percent(ext.get("change_pct")) or 0.0,
+                    "change_pct": pct or 0.0,
                     "open": self._safe_float(quote.get("open")) or 0.0,
                     "high": self._safe_float(quote.get("high")) or 0.0,
                     "low": self._safe_float(quote.get("low")) or 0.0,

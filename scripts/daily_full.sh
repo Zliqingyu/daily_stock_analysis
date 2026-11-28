@@ -12,6 +12,7 @@ source .venv/bin/activate
 
 # 加载 .env 所有变量到环境（供子进程使用）
 set -a; source .env 2>/dev/null; set +a
+FEISHU_SENDER="${FEISHU_SENDER:-$HOME/pi-plugins/feishu_send.py}"
 
 # 自选股: 优先 watchlist.json, fallback 到 .env STOCK_LIST
 STOCKS=""
@@ -31,7 +32,8 @@ try:
 except Exception:
     pass" 2>/dev/null)
 if [ -n "$HELD" ]; then
-  STOCKS=$(python3 -c "print(','.join(dict.fromkeys('$STOCKS,$HELD'.split(','))))" 2>/dev/null)
+  if [ -n "$STOCKS" ]; then STOCKS="$STOCKS,$HELD"; else STOCKS="$HELD"; fi
+  STOCKS=$(python3 -c "print(','.join(dict.fromkeys('$STOCKS'.split(','))))" 2>/dev/null)
 fi
 echo "[$(date +%T)] watchlist=$STOCKS" >> "$LOG"
 
@@ -44,7 +46,28 @@ echo "[$(date +%T)] full exit $?" >> "$LOG"
 # 第三轮: AlphaSift 选股
 timeout 3300 python scripts/alphasift_screen_and_analyze.py >> "$LOG" 2>&1
 echo "[$(date +%T)] alphasift exit $?" >> "$LOG"
-# 第四轮: 交易助手 prompt + 精简邮件（只发挂单清单/摘要）
-python scripts/trading_assistant.py >> "$LOG" 2>&1
-python scripts/send_digest_email.py >> "$LOG" 2>&1
-echo "[$(date +%T)] digest email exit $?" >> "$LOG"
+# 第四轮: 先生成月度轮动目标，再由交易助手据此生成每日挂单建议
+timeout 600 python scripts/rotation_orders.py >> "$LOG" 2>&1
+ROT_EXIT=$?
+echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
+if [ "$ROT_EXIT" -ne 0 ]; then
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
+timeout 600 python scripts/unified_plan.py >> "$LOG" 2>&1
+UNIFIED_EXIT=$?
+echo "[$(date +%T)] unified plan exit $UNIFIED_EXIT" >> "$LOG"
+if [ "$UNIFIED_EXIT" -ne 0 ]; then
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA一体化执行清单生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
+timeout 300 python scripts/trading_assistant.py >> "$LOG" 2>&1
+ASSISTANT_EXIT=$?
+echo "[$(date +%T)] trading assistant exit $ASSISTANT_EXIT" >> "$LOG"
+if [ "$ASSISTANT_EXIT" -ne 0 ]; then
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA交易助手生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
+timeout 300 python scripts/send_digest_email.py >> "$LOG" 2>&1
+DIGEST_EXIT=$?
+echo "[$(date +%T)] digest email exit $DIGEST_EXIT" >> "$LOG"
+if [ "$DIGEST_EXIT" -ne 0 ]; then
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA晚报发送失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi

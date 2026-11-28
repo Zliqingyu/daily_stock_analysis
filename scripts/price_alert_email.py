@@ -15,12 +15,14 @@ cron: */2 9-15 * * 1-5 (时段过滤在脚本内: 09:30-11:30 / 13:00-15:00)
 import json
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 sys.path.insert(0, str(HOME / "scripts"))
+
+from scripts import report_freshness  # noqa: E402
 
 LOG = HOME / "logs" / f"price_alert_{datetime.now():%Y%m%d}.log"
 STATE = os.path.expanduser("~/.price_alert_state.json")
@@ -54,13 +56,77 @@ def load_state():
 
 
 def save_state(state):
+    cutoff = (datetime.now().date() - timedelta(days=7)).isoformat()
+    trimmed = {k: v for k, v in state.items() if k >= cutoff}
     with open(STATE, "w") as f:
-        json.dump(state, f, ensure_ascii=False)
+        json.dump(trimmed, f, ensure_ascii=False)
+
+
+def load_rotation_plan():
+    """最近一次晚间轮动目标；过期则忽略，避免盘中用僵尸计划。"""
+    path = HOME / "data" / "rotation_orders.json"
+    try:
+        plan = json.load(open(path, encoding="utf-8"))
+        as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+        if (datetime.now().date() - as_of).days > 4:
+            log(f"轮动计划过期 as_of={plan['as_of']}, 盘中按原挂单逻辑")
+            return None
+        return plan
+    except Exception:
+        return None
+
+
+def load_unified_levels():
+    """触价点位优先来自一体化执行清单；过期或缺失则回退日报 extract_levels。"""
+    path = HOME / "data" / "unified_plan.json"
+    try:
+        payload = json.load(open(path, encoding="utf-8"))
+        plan = payload.get("rotation") or {}
+        as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+        if (datetime.now().date() - as_of).days > 4:
+            return None
+        levels = []
+        for a in payload.get("actions") or []:
+            levels.append({
+                "code": a["code"], "name": a.get("name", ""),
+                "entry": float(a.get("entry") or 0),
+                "stop": float(a.get("stop") or 0),
+                "tp": float(a.get("take_profit") or 0),
+                "unified_action": a.get("action", ""),
+            })
+        return levels
+    except Exception:
+        return None
+
+
+def rotation_scope(plan, held):
+    """返回 (是否调仓日, 可买集合, 可卖/减仓集合, 轮动外持仓集合)。"""
+    if not plan:
+        return None, set(), set(), set()
+    from scripts.rotation_lowfreq_backtest import should_trade
+    targets = plan.get("target_shares") or {}
+    target_values = plan.get("target_values") or {}
+    reference_prices = plan.get("reference_prices") or {}
+    equity = float(plan.get("equity") or 0)
+    threshold = float(plan.get("threshold", 0.05))
+    rebalance = bool(plan.get("is_rebalance_day"))
+    def qty(c):
+        pos = held.get(c) or {}
+        return int(pos.get("qty", 0) or 0) if isinstance(pos, dict) else int(pos or 0)
+
+    def allowed(c, t):
+        ref = float(reference_prices.get(c, 0))
+        ideal = float(target_values.get(c, t * ref))
+        current = qty(c) * ref
+        return should_trade(ideal, current, equity, threshold)
+    buy = {c for c, t in targets.items() if t > qty(c) and allowed(c, t)} if rebalance else set()
+    sell = {c for c, t in targets.items() if t < qty(c) and allowed(c, t)} if rebalance else set()
+    outside = {c for c in held if c not in targets}
+    return rebalance, buy, sell, outside
 
 
 def latest_report():
-    reps = sorted((HOME / "reports").glob("report_*.md"), key=lambda p: p.stat().st_mtime)
-    return reps[-1] if reps else None
+    return report_freshness.latest_report(HOME / "reports")
 
 
 def tencent_quotes(codes):
@@ -68,16 +134,26 @@ def tencent_quotes(codes):
     out = {}
     if not codes:
         return out
-    full = ",".join((f"sh{c}" if c[0] in "56" else f"sz{c}") for c in codes)
+    full = ",".join(
+        (c if c.startswith(("sh", "sz", "bj")) else
+         f"bj{c}" if c.startswith(("4", "8", "92")) else
+         f"sz{c}" if c.startswith(("123", "127", "128")) else
+         f"sh{c}" if c.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{c}")
+        for c in codes)
     import urllib.request
     req = urllib.request.Request(f"https://qt.gtimg.cn/q={full}", headers={"User-Agent": "Mozilla/5.0"})
-    for line in urllib.request.urlopen(req, timeout=8).read().decode("gbk").strip().split(";"):
+    try:
+        payload = urllib.request.urlopen(req, timeout=8).read().decode("gbk").strip()
+    except Exception as exc:
+        log(f"行情拉取失败: {exc}")
+        return out
+    for line in payload.split(";"):
         if "=" not in line:
             continue
         p = line.split("~")
         if len(p) > 3:
             k = p[0].split("=")[0][-8:]
-            sym = k[2:] if k[:2] in ("sh", "sz") else k
+            sym = k[2:] if k[:2] in ("sh", "sz", "bj") else k
             try:
                 out[sym] = {"price": float(p[3]), "name": p[1]}
             except ValueError:
@@ -118,11 +194,16 @@ def main():
         log("无日报文件, 跳过")
         return 0
     levels = extract_levels(str(report))
+    unified_levels = load_unified_levels()
+    if unified_levels:
+        levels = unified_levels
+        log(f"触价点位来自一体化执行清单: {len(levels)}条")
     # Lock the exit plan: stop may only move up, target may never move down.
     locks = load_locks(str(LOCK_PATH))
     before = {l["code"]: (l.get("stop"), l.get("tp")) for l in levels}
     levels, locks = apply_locks_to_levels(levels, locks)
-    save_locks(str(LOCK_PATH), locks)
+    if not DRY:
+        save_locks(str(LOCK_PATH), locks)
     for l in levels:
         old = before.get(l["code"])
         if old and old != (l.get("stop"), l.get("tp")):
@@ -132,6 +213,13 @@ def main():
         if warnings:
             log(f"点位校验 {l['code']}: {'; '.join(warnings)}")
     held, cash = portfolio()
+    rotation = load_rotation_plan()
+    rebalance, rot_buy, rot_sell, rot_outside = rotation_scope(rotation, held)
+    tag = "[轮动调仓]" if rebalance else "[持仓保护]"
+    if rotation:
+        log(f"轮动过滤: as_of={rotation.get('as_of')} rebalance={rebalance} "
+            f"buy={','.join(sorted(rot_buy)) or '-'} sell={','.join(sorted(rot_sell)) or '-'} "
+            f"outside={','.join(sorted(rot_outside)) or '-'}")
 
     quote_codes = {l["code"] for l in levels}
     quote_codes |= set(held)
@@ -160,13 +248,18 @@ def main():
         held_qty = held.get(code, {}).get("qty")
 
         dec = alert_decisions(l, px, st)
+        if rotation and code not in rot_buy and dec["buy"]:
+            log(f"轮动过滤 {code}: 非调仓日或非目标股, 抑制买入提醒")
+            dec = dict(dec)
+            dec["buy"] = False
+            dec["reason"] = "轮动目标外"
 
         # 止损优先：一旦触发，当天该码不再出买入提醒，并撤销先前提示。
         if dec["stop"]:
             q_txt = f"持仓 {held_qty:,}股 — 按计划止损处理" if held_qty else "该信号作废, 勿接"
             prior = "；今日买入位提醒作废" if st.get("entry") else ""
             triggers.append(
-                f"🔴 止损位触达 | {nm} 现价 {px:.2f} < 计划止损位 {l['stop']:.2f}\n"
+                f"{tag} 🔴 止损位触达 | {nm} 现价 {px:.2f} < 计划止损位 {l['stop']:.2f}\n"
                 f"   → {q_txt}{prior}")
             st["stop"] = True
             action_locks[code] = {"action": "卖出", "until": plus_days(today, 30)}
@@ -176,7 +269,8 @@ def main():
             log(f"方向锁定 {code}: 止损后30天冷却，抑制买入提醒")
             st["suppressed_buy"] = True
 
-        if dec["buy"] and not st.get("stop") and not action_lock_blocks_buy(action_locks, code, today):
+        if (dec["buy"] and l.get("unified_action", "") in ("", "买入")
+                and not st.get("stop") and not action_lock_blocks_buy(action_locks, code, today)):
             size_warnings = position_size_guard(l["entry"], l["stop"], cash, equity)
             if size_warnings:
                 log(f"仓位拦截 {code}: {'; '.join(size_warnings)}")
@@ -188,12 +282,12 @@ def main():
                     budget = cash * 0.05
                     lots = int(budget / (l["entry"] - l["stop"]) // 100) * 100
                     cap = int(cash * 0.3 / l["entry"] // 100) * 100
-                    lots = min(lots, cap) if cap else lots
+                    lots = min(lots, cap)
                     qty_txt = f"风险预算建议 {lots}股" if lots >= 100 else "资金不足一手风险预算, 自行斟酌"
                 else:
                     qty_txt = "挂单买入"
                 triggers.append(
-                    f"🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
+                    f"{tag} 🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
                     f"   → 可挂单买入 ({qty_txt}; 计划止损 {l.get('stop', 0) or '—'} / 止盈 {l.get('tp', 0) or '—'})")
                 st["entry"] = True
                 action_locks[code] = {"action": "买入", "until": plus_days(today, 3)}
@@ -202,10 +296,10 @@ def main():
             st["suppressed_buy"] = True
 
         # 全部止盈位: 触达 = 计划止盈
-        if l.get("tp", 0) > 0 and not st.get("tp") and px >= l["tp"]:
+        if l.get("tp", 0) > 0 and not st.get("tp") and px >= l["tp"] and (not rotation or code in held):
             q_txt = f"持仓 {held_qty:,}股 — 按计划止盈处理" if held_qty else ""
             triggers.append(
-                f"🎯 止盈位触达 | {nm} 现价 {px:.2f} ≥ 计划止盈位 {l['tp']:.2f}\n"
+                f"{tag} 🎯 止盈位触达 | {nm} 现价 {px:.2f} ≥ 计划止盈位 {l['tp']:.2f}\n"
                 f"   → {q_txt}")
             st["tp"] = True
 
@@ -221,15 +315,20 @@ def main():
         return 0
     body = "\n".join(f"- {t}" for t in triggers)
     log(f"触发 {len(triggers)} 条:\n" + body)
-    save_locks(str(ACTION_LOCKS), action_locks)
-    save_state(state)
     try:
         from src.config import Config
         from src.notification_sender.email_sender import EmailSender
-        ok = EmailSender(Config._load_from_env()).send_to_email(body, subject=f"📈 触价提醒 ({now:%H:%M}) {len(triggers)}条")
-        log(f"邮件发送: {'成功' if ok else '失败'}")
+        ok = EmailSender(Config._load_from_env()).send_to_email(
+            body, subject=f"📈 触价提醒 ({now:%H:%M}) {len(triggers)}条")
     except Exception as e:
         log(f"邮件发送异常: {e}")
+        return 1
+    if not ok:
+        log("邮件发送失败, 本轮状态未落盘, 下轮重试")
+        return 1
+    save_locks(str(ACTION_LOCKS), action_locks)
+    save_state(state)
+    log("邮件发送: 成功")
     return 0
 
 

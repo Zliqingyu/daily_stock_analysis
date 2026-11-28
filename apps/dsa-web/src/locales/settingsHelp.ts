@@ -295,10 +295,10 @@ const settingsHelpZhCN: SettingsHelpMap = {
   'settings.data_source.TICKFLOW_KLINE_ADJUST': {
     title: 'TickFlow 日 K 复权模式',
     summary: '控制 TickFlow 日 K 线的复权口径。',
-    usage: '可选 none、forward、backward、forward_additive 或 backward_additive。默认 none。',
+    usage: '可选 none、forward、backward、forward_additive 或 backward_additive。默认 forward。',
     valueNotes: ['none 保持与现有未复权技术指标口径一致。'],
     impact: ['影响基于 TickFlow 日 K 计算的均线、涨跌幅和其他技术指标口径。'],
-    notes: ['在没有统一全部数据源复权口径前，建议保持默认 none。'],
+    notes: ['在没有统一全部数据源复权口径前，建议保持默认 forward。'],
   },
   'settings.data_source.TICKFLOW_BATCH_DAILY_ENABLED': {
     title: 'TickFlow 批量日 K 预取',
@@ -1450,10 +1450,10 @@ const settingsHelpEnUS: SettingsHelpMap = {
   'settings.data_source.TICKFLOW_KLINE_ADJUST': {
     title: 'TickFlow K-line Adjustment',
     summary: 'Controls the adjustment mode for TickFlow daily K-lines.',
-    usage: 'Allowed values are none, forward, backward, forward_additive, or backward_additive. The default is none.',
+    usage: 'Allowed values are none, forward, backward, forward_additive, or backward_additive. The default is forward.',
     valueNotes: ['none preserves the existing unadjusted technical-indicator baseline.'],
     impact: ['Affects moving averages, price changes, and other technical indicators calculated from TickFlow daily K-lines.'],
-    notes: ['Keep the default none unless you intentionally want adjusted daily K-line inputs.'],
+    notes: ['Keep the default forward unless you intentionally want unadjusted daily K-line inputs.'],
   },
   'settings.data_source.TICKFLOW_BATCH_DAILY_ENABLED': {
     title: 'TickFlow Batch Daily Prefetch',

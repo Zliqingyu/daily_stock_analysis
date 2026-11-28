@@ -31,7 +31,11 @@ def fetch_quotes(symbols):
     """腾讯实时: {sym: {price, prev_close, open, high, low, amp}}"""
     if not symbols:
         return {}
-    codes = [s if s.startswith(("sh", "sz")) else (f"sh{s}" if s[0] in "56" else f"sz{s}") for s in symbols]
+    codes = [s if s.startswith(("sh", "sz", "bj")) else
+             (f"bj{s}" if s.startswith(("4", "8", "92")) else
+              f"sz{s}" if s.startswith(("123", "127", "128")) else
+              f"sh{s}" if s.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{s}")
+             for s in symbols]
     out = {}
     try:
         req = urllib.request.Request(f"https://qt.gtimg.cn/q={','.join(codes)}",
@@ -43,7 +47,7 @@ def fetch_quotes(symbols):
                 p = line.split("~")
                 if len(p) > 38:
                     k = p[0].split("=")[0][-8:]
-                    sym = k[2:] if k[:2] in ("sh", "sz") else k
+                    sym = k[2:] if k[:2] in ("sh", "sz", "bj") else k
                     try:
                         price, prev = float(p[3]), float(p[4])
                         high, low = float(p[33]), float(p[34])
@@ -75,34 +79,36 @@ def extract_levels(report_path):
         return []
     text = Path(report_path).read_text(errors="ignore")
     out = []
-    tp_re = re.compile(re.escape("__NAME__") + "")
     for m in re.finditer(
-        r"([\u4e00-\u9fa5A-Za-z]{2,14})\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入|持有|观望|回避|减仓)"
+        r"([^\n(]{2,30}(?:\([A-Za-z0-9]{1,10}\))?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入(?:（锁定）)?|加仓|持有|观望|回避|减仓)"
         r"\s*\|\s*评分\s*(\d+)\s*\|", text):
-        name, code, action, score = m.group(1), m.group(2), m.group(3), int(m.group(4))
-        seg = text[m.start():m.start() + 320]
+        name = m.group(1).strip(" *🟢🟡🟠⚪🔴")
+        code, action, score = m.group(2), m.group(3), int(m.group(4))
+        line_end = text.find("\n", m.start())
+        seg = text[m.start(): line_end if line_end != -1 else len(text)]
 
         def grab(label, seg=seg):
-            mm = re.search(label + r"[：:]?\s*([\d.]+)元", seg)
+            mm = re.search(label + r"[：:]?\s*([\d.]+)\s*元?", seg)
             return float(mm.group(1)) if mm else 0.0
 
-        entry = grab("回落买入位") or grab("理想建仓位") or grab("买入区间") and 0 or 0
-        stop = grab("清仓止损位")
-        tp = grab("全部止盈位") or grab("目标位")
+        entry = grab("回落买入位") or grab("理想建仓位") or grab("买入区间") or 0
+        stop = grab("清仓止损位") or grab("止损位")
+        tp = (grab("全部止盈位") or grab("目标位") or
+              grab("减仓离场位") or grab("持仓者减仓位"))
         out.append({"name": name, "code": code, "action": action,
                     "score": score, "entry": entry, "stop": stop, "tp": tp})
     return out
 
 
 def _ma_status(sym):
-    """9条均线规则的持仓体检: 返回 (状态标签, 明日条件单建议文本) 或 None"""
+    """9条均线规则的持仓体检: 返回 (状态标签, 价格, MA5) 或 None"""
     try:
         sys.path.insert(0, str(Path(__file__).parent.parent))
-        from data_provider.tencent_fetcher import TencentFetcher
-        f = TencentFetcher()
+        from data_provider.base import DataFetcherManager
         code = sym if sym.startswith(("sh", "sz")) else (f"sh{sym}" if sym[0] in "56" else f"sz{sym}")
-        df = f._fetch_range(code, (date.today() - timedelta(days=200)).isoformat(),
-                           date.today().isoformat(), stock_code=code)
+        manager = DataFetcherManager()
+        df, _ = manager.get_daily_data(sym, (date.today() - timedelta(days=200)).strftime("%Y-%m-%d"),
+                                       date.today().strftime("%Y-%m-%d"))
         c = [float(x) for x in df["close"]]
         if len(c) < 65:
             return None
@@ -175,9 +181,10 @@ def build_plan(report_path=""):
         mid = (q["price"] + q["prev_close"]) / 2  # 预测开盘中枢
         rating, why = classify_fill(lvl["entry"], mid)
         spacing = (lvl["entry"] - lvl["stop"]) / lvl["entry"] * 100
+        tp_missing = not lvl.get("tp")
         rr = (lvl["tp"] - lvl["entry"]) / (lvl["entry"] - lvl["stop"]) if lvl["tp"] > lvl["entry"] > lvl["stop"] else 0
         ok_spacing = spacing >= MIN_SPACING_PCT
-        ok_rr = rr == 0 or rr >= 1.3
+        ok_rr = (tp_missing or rr >= 1.3) and not (lvl["tp"] and lvl["tp"] <= lvl["entry"])
         verdict = "可挂" if (rating.startswith("✓") and ok_spacing and ok_rr) else "不挂"
         any_order = True
         notes = []

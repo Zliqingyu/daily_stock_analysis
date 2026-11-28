@@ -19,15 +19,19 @@ from __future__ import annotations
 import logging
 import os
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple, TYPE_CHECKING
 from enum import Enum
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ACTION_LOCKS_PATH = REPO_ROOT / "data" / "action_locks.json"
+
 from src.config import Config, get_config
+from src.formatters import chunk_content_by_max_bytes
 from src.enums import ReportType
 from src.market_phase_summary import format_public_market_status_line, format_public_phase_pack_excerpt
-from src.services.decision_signal_summary import format_decision_signal_excerpt
 from src.notification_routing import (
     get_notification_route_config,
     split_notification_route_channels,
@@ -363,12 +367,6 @@ class NotificationService(
             getattr(result, "market_phase_summary", None),
             getattr(result, "analysis_context_pack_overview", None),
             source=getattr(result, "analysis_visibility_source", None) or "evaluator_snapshot",
-            report_language=report_language,
-        )
-
-    def _decision_signal_excerpt(self, result: AnalysisResult, report_language: str) -> str:
-        return format_decision_signal_excerpt(
-            getattr(result, "decision_signal_summary", None),
             report_language=report_language,
         )
 
@@ -778,6 +776,12 @@ class NotificationService(
 
         for section in sections:
             section_bytes = get_bytes(section) + separator_bytes
+            if section_bytes > max_bytes:
+                if current_chunk:
+                    chunks.append(separator.join(current_chunk))
+                    current_chunk, current_bytes = [], 0
+                chunks.extend(chunk_content_by_max_bytes(section, max_bytes))
+                continue
 
             if current_bytes + section_bytes > max_bytes:
                 if current_chunk:
@@ -859,7 +863,6 @@ class NotificationService(
 
         # Issue #262: summary_only 时仅输出摘要，跳过个股详情
         if self._report_summary_only:
-            report_lines.extend([f"## 📊 {labels['summary_heading']}", ""])
             for r in sorted_results:
                 signal_text, emoji, _ = self._get_signal_level(r)
                 report_lines.append(
@@ -884,9 +887,6 @@ class NotificationService(
                     f"**Confidence：{confidence_stars}**",
                     "",
                 ])
-                signal_excerpt = self._decision_signal_excerpt(result, report_language)
-                if signal_excerpt:
-                    report_lines.extend([signal_excerpt, ""])
                 self._append_market_snapshot(report_lines, result)
 
                 # 核心看点
@@ -1029,8 +1029,8 @@ class NotificationService(
             return str(value)
         if not value or value == 'N/A':
             return value
-        prefixes = ['理想买入点：', '次优买入点：', '止损位：', '目标位：',
-                     '理想买入点:', '次优买入点:', '止损位:', '目标位:',
+        prefixes = ['理想买入点：', '次优买入点：', '清仓止损位：', '止损位：', '目标位：',
+                     '理想买入点:', '次优买入点:', '清仓止损位:', '止损位:', '目标位:',
                      'Ideal Entry:', 'Secondary Entry:', 'Stop Loss:', 'Target:']
         for prefix in prefixes:
             if value.startswith(prefix):
@@ -1133,7 +1133,7 @@ class NotificationService(
             result,
             report_language=report_language or self._get_report_language(result),
         )
-        locks = load_locks(os.path.expanduser("~/dsa/data/action_locks.json"))
+        locks = load_locks(str(ACTION_LOCKS_PATH))
         return display_advice_with_lock(
             advice, locks, str(getattr(result, "code", "") or ""),
             datetime.now().strftime("%Y-%m-%d"),
@@ -1183,8 +1183,8 @@ class NotificationService(
         )
 
     _TRADE_PLAN_RE = __import__("re").compile(
-        r"([^\n|:：]{2,40}?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入|持有|观望|回避|减仓)"
-        r"\s*\|\s*评分\s*(\d+)\s*\|[^|]*\|[^|]*?清仓止损位[：:]?\s*([\d.]+)元"
+        r"([^\n|:：]{2,40}?)\((\d{6})\)\s*\*{0,2}\s*[:：]?\s*\*{0,2}\s*(买入(?:（锁定）)?|加仓|持有|观望|回避|减仓)"
+        r"\s*\|\s*评分\s*(\d+)\s*\|[^|]*\|[^|]*?清仓止损位[：:]?\s*([\d.]+)(?:元)?"
     )
 
     @staticmethod
@@ -1199,7 +1199,10 @@ class NotificationService(
             from data_provider.tencent_fetcher import TencentFetcher
             import datetime as _dt
             f = TencentFetcher()
-            sym = code if code.startswith(("sh", "sz")) else (f"sh{code}" if code[0] in "56" else f"sz{code}")
+            sym = code if code.startswith(("sh", "sz", "bj")) else (
+                f"bj{code}" if code.startswith(("4", "8", "92")) else
+                f"sz{code}" if code.startswith(("123", "127", "128")) else
+                f"sh{code}" if code.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{code}")
             df = f._fetch_range(sym, (_dt.date.today() - _dt.timedelta(days=200)).isoformat(),
                                 _dt.date.today().isoformat(), stock_code=sym)
             c = [float(x) for x in df["close"]]
@@ -1272,7 +1275,8 @@ class NotificationService(
             stop_map: dict = {}
             tp_map: dict = {}
             for m in self._TRADE_PLAN_RE.finditer(content):
-                name, code = m.group(1), m.group(2)
+                name = m.group(1).strip(" *🟢🟡🟠⚪🔴💚-")
+                code = m.group(2)
                 name_map[code] = name
                 try:
                     stop_map[code] = float(m.group(5))
@@ -1289,6 +1293,26 @@ class NotificationService(
                         except ValueError:
                             pass
 
+            # Low-score holdings only appear as "name(code) N分" or detail headings;
+            # fill their names and stop levels so they do not lose protection.
+            for m in _re.finditer(r"([一-龥A-Za-z0-9()·]{2,30}?)\((\d{6})\)(?:\s*\*\*)?\s*\d+\s*分", content):
+                name_map.setdefault(m.group(2), m.group(1).strip(" *🟢🟡🟠⚪🔴💚-"))
+            for m in _re.finditer(r"^##\s+[^\n]*?([一-龥A-Za-z0-9()·]{2,30}?)\s*\((\d{6})\)", content, _re.M):
+                name_map.setdefault(m.group(2), m.group(1).strip(" *"))
+            for code in held:
+                if code in stop_map:
+                    continue
+                m_stop = _re.search(
+                    _re.escape(code) + r"[\s\S]{0,400}?(?:清仓止损位[：:]?\s*([\d.]+)|([\d.]+)\s*(?:止损位|止损))",
+                    content)
+                if m_stop:
+                    value = m_stop.group(1) or m_stop.group(2)
+                    if value:
+                        try:
+                            stop_map[code] = float(value)
+                        except ValueError:
+                            pass
+
             # 止损冷却: 近5个交易日内止损清仓的股票禁止买回 (AI Wave 防报复交易)
             cooldown: set = set()
             try:
@@ -1300,7 +1324,8 @@ class NotificationService(
                     .filter(PortfolioTrade.side == "sell")
                     .filter(PortfolioTrade.trade_date >= cutoff)
                     .all())
-                pos_syms = {r.symbol for r in rows if (r.quantity or 0) > 0}
+                pos_syms = {"".join(c for c in r.symbol if c.isdigit())
+                            for r in rows if (r.quantity or 0) > 0}
                 for r in sold_rows:
                     c = "".join(ch for ch in (r.symbol or "") if ch.isdigit())
                     if c and c not in pos_syms:
@@ -1351,7 +1376,7 @@ class NotificationService(
                         f"- {disp}：均线清仓单(R4)——收盘 {ma_info['px']:.2f} 已破 MA10 {ma_info['ma10']:.2f}，"
                         f"明日开盘集合竞价 卖出全部 {qty} 股（有效期1个交易日）")
                     continue
-                if ma_info and ma_info.get("status") == "break5":
+                if ma_info and ma_info.get("status") == "break5" and qty >= 200:
                     half = max(int(qty // 2 // 100) * 100, 100)
                     trig = round(ma_info["ma10"] * 0.998, 2)
                     sell_lines.append(
@@ -1409,7 +1434,7 @@ class NotificationService(
                 name, code, action, score, stop = (
                     m.group(1), m.group(2), m.group(3), int(m.group(4)),
                     float(m.group(5)))
-                if action != "买入" or score < 65 or stop <= 0:
+                if action not in ("买入", "买入（锁定）", "加仓") or score < 65 or stop <= 0:
                     continue
                 if code in cooldown:
                     continue  # 止损冷却期内禁止买回
@@ -1469,7 +1494,6 @@ class NotificationService(
                 try:
                     dip = float(m_dip.group(1).split("-")[0])
                 except ValueError:
-                    print(f"[DBG] {code} float fail")
                     continue
                 # 间距过滤: 买入位距止损不足3% → 支撑不可靠(一天内可能买完即破), 不出单
                 # RR 过滤: 距离3%但止盈空间赔率不足1.3 同样放弃 (AI Wave 风险收益比纪律)
@@ -1625,9 +1649,6 @@ class NotificationService(
                     f"## {signal_emoji} {stock_name} ({result.code})",
                     "",
                 ])
-                signal_excerpt = self._decision_signal_excerpt(result, report_language)
-                if signal_excerpt:
-                    report_lines.extend([signal_excerpt, ""])
 
                 # ========== 舆情与基本面概览（放在最前面）==========
                 intel = dashboard.get('intelligence', {}) if dashboard else {}
@@ -2069,10 +2090,6 @@ class NotificationService(
                 if one_sentence:
                     lines.append(f"📌 **{one_sentence[:80]}**")
                     lines.append("")
-                signal_excerpt = self._decision_signal_excerpt(result, report_language)
-                if signal_excerpt:
-                    lines.append(signal_excerpt)
-                    lines.append("")
 
                 # 重要信息区（舆情+基本面）
                 info_lines = []
@@ -2349,9 +2366,6 @@ class NotificationService(
         if excerpt:
             lines.extend([excerpt, ""])
 
-        signal_excerpt = self._decision_signal_excerpt(result, report_language)
-        if signal_excerpt:
-            lines.extend([signal_excerpt, ""])
 
         self._append_market_snapshot(lines, result)
 
@@ -3361,7 +3375,7 @@ class NotificationBuilder:
                 r,
                 report_language=report_language,
             )
-            _locks = load_locks(os.path.expanduser("~/dsa/data/action_locks.json"))
+            _locks = load_locks(str(ACTION_LOCKS_PATH))
             display_advice = display_advice_with_lock(
                 display_advice, _locks, str(getattr(r, "code", "") or ""),
                 datetime.now().strftime("%Y-%m-%d"),
