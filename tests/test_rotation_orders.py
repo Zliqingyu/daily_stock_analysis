@@ -12,6 +12,19 @@ def test_append_rotation_orders(tmp_path, monkeypatch):
     assert "rotation" in out
 
 
+def test_rotation_section_is_first_in_email(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "rotation_orders.md").write_text("## 轮动目标", encoding="utf-8")
+    (data / "rotation_orders.json").write_text(
+        '{"as_of": "' + __import__("datetime").date.today().isoformat() + '"}',
+        encoding="utf-8")
+    monkeypatch.setattr(sd, "HOME", tmp_path)
+    out = sd.prepend_rotation_orders("# 决策仪表盘\n正文")
+    assert out.index("轮动目标") < out.index("决策仪表盘")
+    assert "决策优先级" in out
+
+
 def test_append_rotation_orders_missing_file(tmp_path, monkeypatch):
     monkeypatch.setattr(sd, "HOME", tmp_path)
     assert sd.append_rotation_orders("digest") == "digest"

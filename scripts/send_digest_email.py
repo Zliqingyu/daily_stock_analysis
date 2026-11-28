@@ -45,6 +45,27 @@ def append_rotation_orders(digest: str) -> str:
     return digest.rstrip() + "\n\n" + section + "\n"
 
 
+def prepend_rotation_orders(body: str) -> str:
+    """Put the portfolio-level decision at the very top of the report email."""
+    path = HOME / "data" / "rotation_orders.md"
+    meta = HOME / "data" / "rotation_orders.json"
+    if not path.exists():
+        return body
+    header = "> 决策优先级：下方「分析结果摘要」只提供个股执行价位，不改变本段的组合目标仓位。\n\n"
+    if meta.exists():
+        try:
+            plan = json.loads(meta.read_text(encoding="utf-8"))
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                return header + "> ⚠️ 轮动目标未更新（as_of=" + str(plan.get("as_of")) + "），今日不参考。\n\n---\n\n" + body
+        except Exception:
+            return header + "> ⚠️ 轮动目标解析失败，今日不参考。\n\n---\n\n" + body
+    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    if not section:
+        return body
+    return header + section + "\n\n---\n\n" + body
+
+
 def main(receivers=None):
     reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
                       if not p.name.startswith("report_alphasift_")),
@@ -53,7 +74,7 @@ def main(receivers=None):
         print("no report found")
         return 1
     body = reports[-1].read_text(encoding="utf-8", errors="replace")
-    body = append_rotation_orders(body)
+    body = prepend_rotation_orders(body)
     sys.path.insert(0, str(HOME))
     from src.config import Config
     from src.notification_sender.email_sender import EmailSender
