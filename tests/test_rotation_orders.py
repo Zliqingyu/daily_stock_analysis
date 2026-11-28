@@ -17,6 +17,12 @@ def test_append_rotation_orders_missing_file(tmp_path, monkeypatch):
     assert sd.append_rotation_orders("digest") == "digest"
 
 
+def test_manual_rebalance_forces_executable_plan():
+    plan = ro.apply_manual_rebalance({"is_rebalance_day": False})
+    assert plan["is_rebalance_day"] is True
+    assert plan["manual_rebalance"] is True
+
+
 def test_latest_target_returns_weights_and_shares():
     import pandas as pd
     import numpy as np

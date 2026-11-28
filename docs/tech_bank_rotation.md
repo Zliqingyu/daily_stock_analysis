@@ -73,6 +73,7 @@ python scripts/rotation_lowfreq_backtest.py --vol-target --target-vol 0.15
 ```bash
 python scripts/rotation_plan.py --capital 100000
 python scripts/rotation_plan.py --as-of 2026-11-27 --json-out data/rotation_plan.json
+python scripts/rotation_orders.py --force-rebalance   # 手动触发一次可执行调仓，不必等月末
 ```
 
 输出包含科技腿权重、在场/空仓标的、银行腿等权目标、整数股目标股数及估算剩余现金。股数按最新收盘价估算，实际成交价是下一交易日开盘价，会有偏差。

@@ -97,6 +97,13 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
     }
 
 
+def apply_manual_rebalance(plan):
+    """Force the current plan to be executable without waiting for month-end."""
+    plan["is_rebalance_day"] = True
+    plan["manual_rebalance"] = True
+    return plan
+
+
 def build_markdown(plan, current, prices, equity, threshold, outside, last_prices):
     lines = [
         "## 🔄 月度轮动目标仓位",
@@ -149,6 +156,8 @@ def main():
                    help="leave VT residual in cash instead of 511260")
     p.add_argument("--threshold", type=float, default=0.05)
     p.add_argument("--end", default=pd.Timestamp.now().strftime("%Y%m%d"))
+    p.add_argument("--force-rebalance", action="store_true",
+                   help="treat this run as an executable rebalance regardless of calendar")
     args = p.parse_args()
 
     tech, bank = DEFAULT_TECH, DEFAULT_BANK
@@ -161,6 +170,8 @@ def main():
                               + sum(q * float(last_prices.get(c, 0) or 0) for c, q in outside.items()))
     plan = latest_target(op, cl, qfq, tech, bank, equity, 100,
                          args.max_pos, args.target_vol, not args.cash_residual)
+    if args.force_rebalance:
+        plan = apply_manual_rebalance(plan)
     plan["equity"] = round(equity, 2)
     plan["threshold"] = args.threshold
     md = build_markdown(plan, current, prices, equity, args.threshold, outside, last_prices)
