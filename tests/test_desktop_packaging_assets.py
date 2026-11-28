@@ -12,7 +12,7 @@ class DesktopPackagingAssetsTestCase(unittest.TestCase):
 
     repo_root = Path(__file__).resolve().parent.parent
 
-    def test_orjson_is_declared_bundled_and_probed(self) -> None:
+    def test_orjson_is_declared_and_windows_build_probes_it(self) -> None:
         requirements = (self.repo_root / "requirements.txt").read_text(encoding="utf-8")
         main = (self.repo_root / "main.py").read_text(encoding="utf-8")
         macos_script = (self.repo_root / "scripts" / "build-backend-macos.sh").read_text(
@@ -23,11 +23,13 @@ class DesktopPackagingAssetsTestCase(unittest.TestCase):
         )
 
         self.assertIn("orjson>=3.10,<4", requirements)
-        self.assertIn('"orjson"', macos_script)
+        # orjson is bundled/probed by the Windows build; the macOS build
+        # currently verifies AlphaSift through its dedicated probe instead.
         self.assertIn("'orjson'", windows_script)
-        self.assertIn('DSA_PACKAGED_IMPORT_PROBE="${module}"', macos_script)
+        self.assertIn("@('alphasift.dsa_adapter', 'orjson')", windows_script)
+        self.assertIn('DSA_PACKAGED_ALPHASIFT_IMPORT_PROBE=1 "${packaged_entry}"', macos_script)
         self.assertIn("$env:DSA_PACKAGED_IMPORT_PROBE = $module", windows_script)
-        self.assertIn('importlib.import_module(_packaged_import_probe)', main)
+        self.assertIn('importlib.import_module("alphasift.dsa_adapter")', main)
 
     def test_scripts_collect_and_verify_akshare_calendar_data(self) -> None:
         macos_script = (self.repo_root / "scripts" / "build-backend-macos.sh").read_text(

@@ -689,7 +689,7 @@ class TestAgentResultConversion(unittest.TestCase):
         self.assertEqual(result.dashboard["phase_decision"]["watch_conditions"], ["放量突破"])
 
     def test_convert_failed_dashboard(self):
-        """Failed AgentResult should produce a minimal AnalysisResult."""
+        """Failed AgentResult must not be converted into a fabricated report."""
         pipeline = self._make_pipeline()
 
         from src.agent.executor import AgentResult
@@ -706,11 +706,7 @@ class TestAgentResultConversion(unittest.TestCase):
             agent_result, "600519", "贵州茅台", ReportType.SIMPLE, "q123"
         )
 
-        self.assertIsNotNone(result)
-        self.assertFalse(result.success)
-        self.assertEqual(result.sentiment_score, 50)
-        self.assertEqual(result.operation_advice, "观望")
-        self.assertIn("Max steps exceeded", result.error_message)
+        self.assertIsNone(result)
 
     def test_convert_agent_dashboard_preserves_explicit_action(self):
         """Explicit Agent action is display taxonomy; decision_type remains the legacy bridge."""
@@ -1909,8 +1905,8 @@ class TestAnalyzeWithAgentStockName(unittest.TestCase):
             self.assertEqual(phase_decision["next_check_time"], "模型未提供下一次检查点")
             self.assertEqual(phase_decision["confidence_reason"], "模型未提供阶段化置信度理由")
 
-    def test_analyze_with_agent_preserves_chip_structure_when_prefetch_missing(self):
-        """Agent tool chip metrics should not be cleared when prefetch chip_data is unavailable."""
+    def test_analyze_with_agent_marks_chip_structure_unavailable_when_prefetch_missing(self):
+        """Agent-supplied chip metrics must not survive when no real chip_data is available."""
         with patch('src.core.pipeline.get_config') as mock_config, \
              patch('src.core.pipeline.get_db'), \
              patch('src.core.pipeline.DataFetcherManager'), \
@@ -1982,8 +1978,8 @@ class TestAnalyzeWithAgentStockName(unittest.TestCase):
 
             self.assertIsNotNone(result)
             dp = result.dashboard["data_perspective"]
-            self.assertEqual(dp["chip_structure"]["concentration"], "0.00%")
-            self.assertNotIn("chip_unavailable_reason", dp)
+            self.assertEqual(dp["chip_structure"], {})
+            self.assertTrue(dp["chip_unavailable_reason"])
 
     def test_analyze_with_agent_history_context_includes_diagnostic_snapshot(self):
         """Agent 分析入库存档时应保留 diagnostics 快照，避免历史诊断返回 unknown。"""
@@ -2019,20 +2015,22 @@ class TestAnalyzeWithAgentStockName(unittest.TestCase):
             mock_config.return_value = mock_cfg
 
             from src.core.pipeline import StockAnalysisPipeline
+            from src.analyzer import AnalysisResult
             from src.enums import ReportType
             pipeline = StockAnalysisPipeline(config=mock_cfg)
             pipeline.search_service.is_available = False
             pipeline._ensure_agent_history = MagicMock()
             pipeline._agent_result_to_analysis_result = MagicMock(
-                return_value=SimpleNamespace(
-                    success=True,
+                return_value=AnalysisResult(
                     code="588200",
                     name="科创芯片ETF",
                     model_used="agent-model",
+                    success=True,
                     sentiment_score=70,
                     operation_advice="持有",
                     trend_prediction="震荡",
                     analysis_summary="测试摘要",
+                    dashboard={"data_perspective": {}},
                 )
             )
 
@@ -2571,7 +2569,12 @@ class TestAgentConstructionChain(unittest.TestCase):
 
         adapter._call_litellm_model = MagicMock(side_effect=fake_call)
 
-        with patch("src.agent.llm_adapter.time.time", side_effect=[0.0, 0.0, 7.0, 7.0]):
+        # Route resolution and each model attempt read the clock; the third and
+        # sixth reads determine the remaining budget for the primary/fallback.
+        # Reset module-level rate-limit state so earlier tests cannot skip the primary.
+        with patch.dict("src.agent.llm_adapter._CHANNEL_COOLDOWN", {}, clear=True), \
+             patch.dict("src.agent.llm_adapter._CHANNEL_DAILY_BLOCK", {}, clear=True), \
+             patch("src.agent.llm_adapter.time.time", side_effect=[0.0, 0.0, 0.0, 7.0, 7.0, 7.0]):
             result = adapter.call_completion(
                 messages=[{"role": "user", "content": "hi"}],
                 tools=[],

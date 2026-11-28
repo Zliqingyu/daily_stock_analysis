@@ -271,7 +271,9 @@ class ConfigEnvCompatibilityTestCase(unittest.TestCase):
             config = Config._load_from_env()
 
         self.assertEqual(config.fundamental_stage_timeout_seconds, 8.0)
-        self.assertEqual(config.fundamental_fetch_timeout_seconds, 8.0)
+        # The per-source fetch budget is deliberately shorter than the stage
+        # budget; .env.example documents 8.0 only as an optional override.
+        self.assertEqual(config.fundamental_fetch_timeout_seconds, 3.0)
 
     @patch("src.config.setup_env")
     @patch.object(Config, "_parse_litellm_yaml", return_value=[])

@@ -17,7 +17,9 @@ def test_load_bars_drops_nonpositive_qfq_prices(monkeypatch):
         "开盘": [10.0, -1.0], "收盘": [10.0, -1.0],
         "最高": [11.0, 0.0], "最低": [9.0, -2.0], "成交量": [100, 100],
     })
-    monkeypatch.setattr(tbr.ak, "stock_zh_a_hist", lambda **kwargs: raw.copy())
+    # CI akshare builds may not expose this endpoint at all; the stub supplies it.
+    monkeypatch.setattr(tbr.ak, "stock_zh_a_hist",
+                        lambda **kwargs: raw.copy(), raising=False)
     out = tbr.load_bars("000001", "20210101", "20210105")
     assert len(out) == 1
     assert out.index[0] == pd.Timestamp("2021-01-04")
@@ -40,7 +42,8 @@ def test_load_bars_routes_stock_codes_to_stock_api(monkeypatch):
         "最高": [10.0], "最低": [10.0], "成交量": [100],
     })
     monkeypatch.setattr(tbr.ak, "stock_zh_a_hist",
-                        lambda **kwargs: (called.setdefault("stock", kwargs["symbol"]), raw.copy())[1])
+                        lambda **kwargs: (called.setdefault("stock", kwargs["symbol"]), raw.copy())[1],
+                        raising=False)
     monkeypatch.setattr(tbr.ak, "fund_etf_hist_em",
                         lambda **kwargs: (called.setdefault("fund", kwargs["symbol"]), raw.copy())[1])
     tbr.load_bars("600036", "20210101", "20210105")

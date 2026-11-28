@@ -161,8 +161,8 @@ class AnalyzerNewsPromptTestCase(unittest.TestCase):
 
                 self.assertIn("### 减仓（20-39分）", prompt)
                 self.assertIn("### 卖出（0-19分）", prompt)
-                self.assertIn("20-39：减仓，`action=reduce`，`decision_type=sell`。", prompt)
-                self.assertIn("0-19：卖出，`action=sell`，`decision_type=sell`。", prompt)
+                self.assertIn("20-39：减仓/离场，`action=reduce`，`decision_type=sell`。", prompt)
+                self.assertIn("0-19：卖出/回避，`action=sell`，`decision_type=sell`。", prompt)
                 self.assertNotIn("### 卖出/减仓（0-39分）", prompt)
 
     def test_prompt_contains_time_constraints(self) -> None:

@@ -72,7 +72,8 @@ class TestTushareFetcherInit(unittest.TestCase):
 
         self.assertIsInstance(fetcher._api, _TushareHttpClient)
         self.assertTrue(fetcher.is_available())
-        self.assertEqual(fetcher.priority, -1)
+        # Unadjusted Tushare daily bars must stay behind qfq sources even with a token.
+        self.assertEqual(fetcher.priority, 2)
 
 
 if __name__ == "__main__":

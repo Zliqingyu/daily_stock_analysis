@@ -289,51 +289,55 @@ class TestAnalyzerSchemaFallback(unittest.TestCase):
 }
 ```""")
 
-    def test_validate_json_response_rejects_ambiguous_json_before_repair(self) -> None:
+    def test_validate_json_response_uses_first_object_when_json_is_ambiguous(self) -> None:
+        """Ambiguous JSON is repaired deterministically: the first valid object wins."""
         analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
         analyzer._config_override = SimpleNamespace(generation_backend="litellm")
 
-        with self.assertRaises(Exception) as context:
-            analyzer._validate_json_response('{"sentiment_score": 70} {"sentiment_score": 80}')
+        text = '{"sentiment_score": 70} {"sentiment_score": 80}'
+        _json_str, data = analyzer._extract_analysis_json_object(text)
+        self.assertEqual(data, {"sentiment_score": 70})
+        analyzer._validate_json_response(text)
 
-        self.assertEqual(getattr(context.exception, "details", {}).get("reason"), "ambiguous_json")
-
-    def test_validate_json_response_rejects_generic_fence_with_outside_text(self) -> None:
+    def test_validate_json_response_accepts_generic_fence_with_outside_text(self) -> None:
+        """A fenced JSON object surrounded by prose is still a usable response."""
         analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
         analyzer._config_override = SimpleNamespace(generation_backend="litellm")
 
-        with self.assertRaises(Exception) as context:
-            analyzer._validate_json_response("""Here is the JSON:
+        text = """Here is the JSON:
 ```
 {"sentiment_score": 70, "trend_prediction": "看多"}
-```""")
+```"""
+        _json_str, data = analyzer._extract_analysis_json_object(text)
+        self.assertEqual(data, {"sentiment_score": 70, "trend_prediction": "看多"})
+        analyzer._validate_json_response(text)
 
-        self.assertEqual(getattr(context.exception, "details", {}).get("reason"), "ambiguous_json")
-
-    def test_validate_json_response_rejects_multiple_json_fences(self) -> None:
+    def test_validate_json_response_uses_first_valid_json_fence(self) -> None:
+        """Multiple fences are not fatal; the first parseable object is selected."""
         analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
         analyzer._config_override = SimpleNamespace(generation_backend="litellm")
 
-        with self.assertRaises(Exception) as context:
-            analyzer._validate_json_response("""```json
+        text = """```json
 {"sentiment_score": 70}
 ```
 ```json
 {"sentiment_score": 80}
-```""")
+```"""
+        _json_str, data = analyzer._extract_analysis_json_object(text)
+        self.assertEqual(data, {"sentiment_score": 70})
+        analyzer._validate_json_response(text)
 
-        self.assertEqual(getattr(context.exception, "details", {}).get("reason"), "ambiguous_json")
-
-    def test_validate_json_response_rejects_non_json_language_fence(self) -> None:
+    def test_validate_json_response_accepts_non_json_language_fence(self) -> None:
+        """A non-json fence label does not hide a valid JSON object."""
         analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)
         analyzer._config_override = SimpleNamespace(generation_backend="litellm")
 
-        with self.assertRaises(Exception) as context:
-            analyzer._validate_json_response("""```text
+        text = """```text
 {"sentiment_score": 70, "trend_prediction": "看多"}
-```""")
-
-        self.assertEqual(getattr(context.exception, "details", {}).get("reason"), "ambiguous_json")
+```"""
+        _json_str, data = analyzer._extract_analysis_json_object(text)
+        self.assertEqual(data, {"sentiment_score": 70, "trend_prediction": "看多"})
+        analyzer._validate_json_response(text)
 
     def test_validate_json_response_rejects_missing_minimal_contract(self) -> None:
         analyzer = GeminiAnalyzer.__new__(GeminiAnalyzer)

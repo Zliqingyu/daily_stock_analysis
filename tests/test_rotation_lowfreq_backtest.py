@@ -182,7 +182,8 @@ def test_gate_failure_freezes_rebalances(monkeypatch, capsys):
     def boom(**kwargs):
         raise RuntimeError("akshare down")
 
-    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em", boom)
+    # CI akshare builds may not expose this endpoint at all; the stub supplies it.
+    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em", boom, raising=False)
     op, raw, qfq = _panel(n=60)
     gate = rlb.load_market_bear(op.index, "20260301")
     assert str(gate.dtype) == "boolean"
@@ -211,7 +212,8 @@ def test_normal_gate_series_keeps_legacy_behaviour():
 def test_short_index_history_freezes_gate(monkeypatch, capsys):
     idx = pd.date_range("2021-01-01", periods=60, freq="B")
     short = pd.DataFrame({"date": idx, "close": [3000.0] * len(idx)})
-    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em", lambda **kwargs: short)
+    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em",
+                        lambda **kwargs: short, raising=False)
     gate = rlb.load_market_bear(idx, "20210331")
     assert gate.isna().all()
     assert "unknown" in capsys.readouterr().err
@@ -220,7 +222,8 @@ def test_short_index_history_freezes_gate(monkeypatch, capsys):
 def test_stale_gate_tail_is_unknown(monkeypatch):
     idx = pd.date_range("2026-10-01", periods=40, freq="B")
     source = pd.DataFrame({"date": idx[:-10], "close": [3000.0] * (len(idx) - 10)})
-    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em", lambda **kwargs: source)
+    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em",
+                        lambda **kwargs: source, raising=False)
     gate = rlb.load_market_bear(idx, "20261130")
     assert gate.iloc[-10:].isna().all()
 

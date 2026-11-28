@@ -230,6 +230,27 @@ class IntelligenceServiceTestCase(unittest.TestCase):
         self.assertNotIn("token=secret", failures[0]["error"])
         self.assertNotIn("secret", failures[0]["error"])
 
+    def test_fetch_source_does_not_mutate_shared_no_proxy_settings(self) -> None:
+        from src.services import intelligence_service as service_module
+
+        expected = dict(service_module._DISABLE_REQUEST_PROXIES)
+        source = self.service.create_source({
+            "name": "proxy-feed", "url": "https://feeds.example.com/rss.xml",
+            "scope_type": "market",
+        })
+        sent_proxies = []
+
+        def fake_get(_url, **kwargs):
+            sent_proxies.append(kwargs.get("proxies"))
+            return self._mock_response()
+
+        with patch("src.services.intelligence_service.requests.get", side_effect=fake_get):
+            self.service.fetch_source(source["id"])
+
+        self.assertEqual(sent_proxies, [expected])
+        self.assertIsNot(sent_proxies[0], service_module._DISABLE_REQUEST_PROXIES)
+        self.assertEqual(dict(service_module._DISABLE_REQUEST_PROXIES), expected)
+
     def test_fetch_enabled_sources_paginates_all_enabled_sources(self) -> None:
         for index in range(150):
             self.service.create_source({

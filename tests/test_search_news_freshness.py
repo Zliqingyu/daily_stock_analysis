@@ -70,6 +70,9 @@ class SearchNewsFreshnessTestCase(unittest.TestCase):
             return_value=response
             or _response([_result("default", datetime.now().date().isoformat())])
         )
+        # Only the mocked provider may run: free fallback providers are available
+        # without keys and would otherwise be rotated in/fetched for real.
+        service._providers = [service._providers[0]]
         service._providers[0].search = mock_search
         return service, mock_search
 

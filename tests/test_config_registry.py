@@ -546,6 +546,9 @@ class TestEnvExampleWebSettingsCoverage(unittest.TestCase):
 
     _ENV_EXAMPLE = Path(__file__).resolve().parents[1] / ".env.example"
     _ACTIVE_ENV_ASSIGNMENT_RE = re.compile(r"^([A-Z][A-Z0-9_]*)=")
+    # Local script-only settings: consumed by scripts/daily_full.sh and
+    # scripts/price_alert_email.sh, never by the Web settings schema.
+    _SCRIPT_ONLY_ENV_KEYS = {"FEISHU_SENDER", "PRICE_ALERT_EXCLUDE"}
 
     def test_active_env_example_keys_are_registered_or_hidden_from_web_ui(self) -> None:
         active_keys = {
@@ -557,7 +560,12 @@ class TestEnvExampleWebSettingsCoverage(unittest.TestCase):
         registered_keys = set(get_registered_field_keys())
 
         self.assertEqual(
-            sorted(active_keys - registered_keys - WEB_SETTINGS_HIDDEN_FROM_UI),
+            sorted(
+                active_keys
+                - registered_keys
+                - WEB_SETTINGS_HIDDEN_FROM_UI
+                - self._SCRIPT_ONLY_ENV_KEYS
+            ),
             [],
         )
 

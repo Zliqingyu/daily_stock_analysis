@@ -14,6 +14,10 @@ from unittest.mock import MagicMock, patch
 
 from tests.litellm_stub import ensure_litellm_stub
 
+# MagicMock makes every attribute truthy; main.run_full_analysis treats a
+# truthy pipeline.deadline_reached as a runtime deadline and calls os._exit(0),
+# which silently kills pytest.  Every pipeline mock below sets it to False.
+
 ensure_litellm_stub()
 
 _ENV_BEFORE_MAIN_IMPORT = dict(os.environ)
@@ -1068,6 +1072,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         events = []
         pipeline_kwargs = {}
@@ -1108,6 +1113,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline_kwargs = {}
 
@@ -1139,6 +1145,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline_kwargs = {}
 
@@ -1173,6 +1180,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline_kwargs = {}
 
@@ -1264,6 +1272,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline_kwargs = {}
 
@@ -1322,6 +1331,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline._daily_market_context_service = None
         pipeline.db = MagicMock()
         pipeline.query_id = "prime-query"
@@ -1366,6 +1376,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline._daily_market_context_service = None
         pipeline.db = MagicMock()
         pipeline.query_id = "prime-query"
@@ -1410,6 +1421,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         events = []
         pipeline.run.side_effect = lambda **kwargs: events.append("stock-run") or []
         pipeline_kwargs = {}
@@ -1478,6 +1490,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline.notifier = MagicMock(
             is_available=MagicMock(return_value=True),
@@ -1550,6 +1563,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline.notifier = MagicMock()
         pipeline.notifier.save_report_to_file.return_value = "/tmp/market_review.md"
@@ -1598,6 +1612,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline_kwargs = {}
 
@@ -1660,6 +1675,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         events = []
         pipeline.run.side_effect = lambda **kwargs: events.append("stock-run") or []
         pipeline_kwargs = {}
@@ -1742,6 +1758,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             report_type="simple",
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
         pipeline.notifier = MagicMock(
             is_available=MagicMock(return_value=True),
@@ -1798,6 +1815,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
         refresh.assert_called_once_with(config)
         pipeline.run.assert_called_once_with(
             stock_codes=[],
+            max_runtime=0,
             dry_run=False,
             send_notification=True,
             merge_notification=True,
@@ -1842,6 +1860,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline._daily_market_context_service = MagicMock()
         pipeline._daily_market_context_service.get_context.return_value = SimpleNamespace(
             source="analysis_history",
@@ -1894,6 +1913,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             database_path=str(Path(self.temp_dir.name) / "stock_analysis.db"),
         )
         pipeline = MagicMock()
+        pipeline.deadline_reached = False
         pipeline.run.return_value = []
 
         with patch.object(main, "_refresh_stock_index_cache_for_analysis"), \

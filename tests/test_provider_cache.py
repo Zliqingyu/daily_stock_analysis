@@ -327,6 +327,12 @@ def test_litellm_openai_prompt_cache_key_is_not_passed_through_without_verified_
             print("LITELLM_MISSING")
             raise SystemExit(77)
 
+        from src.llm.provider_cache import ProviderCacheRouteContext, apply_prompt_cache_hints
+
+        class Config:
+            llm_prompt_cache_hints_enabled = True
+            llm_prompt_cache_diagnostics_level = "off"
+
         captured = {}
         request_seen = threading.Event()
 
@@ -367,16 +373,32 @@ def test_litellm_openai_prompt_cache_key_is_not_passed_through_without_verified_
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            litellm.completion(
-                model="openai/test-model",
-                api_base=f"http://127.0.0.1:{server.server_port}/v1",
-                api_key="sk-test",
-                messages=[{"role": "user", "content": "hello"}],
-                prompt_cache_key="cache-key",
-                max_tokens=1,
-                timeout=5,
-                num_retries=0,
+            api_base = f"http://127.0.0.1:{server.server_port}/v1"
+            # Doc-only OpenAI caps are not verified, so the application hint
+            # layer must not add prompt_cache_key to the outgoing request.
+            base_kwargs = {
+                "model": "openai/gpt-4o",
+                "api_base": api_base,
+                "api_key": "sk-test",
+                "messages": [{"role": "user", "content": "hello"}],
+                "max_tokens": 1,
+                "timeout": 5,
+                "num_retries": 0,
+            }
+            hint_result = apply_prompt_cache_hints(
+                base_kwargs,
+                ProviderCacheRouteContext(
+                    model="openai/gpt-4o",
+                    provider="openai",
+                    api_base=api_base,
+                    api_surface="chat_completions",
+                    call_type="analysis",
+                ),
+                Config(),
             )
+            print(f"HINT_APPLIED={hint_result.hint_applied}")
+            print(f"DISABLED_REASON={hint_result.disabled_reason}")
+            litellm.completion(**hint_result.call_kwargs)
             if not request_seen.wait(timeout=10):
                 raise AssertionError("LiteLLM did not send request to local capture server")
         finally:
@@ -407,6 +429,8 @@ def test_litellm_openai_prompt_cache_key_is_not_passed_through_without_verified_
     )
     assert captured_line, completed.stdout + completed.stderr
     body = json.loads(captured_line.removeprefix("CAPTURED_BODY="))
+    assert "HINT_APPLIED=False" in completed.stdout.splitlines()
+    assert "DISABLED_REASON=capability_not_verified" in completed.stdout.splitlines()
     assert body["messages"] == [{"role": "user", "content": "hello"}]
     assert "prompt_cache_key" not in body
 
