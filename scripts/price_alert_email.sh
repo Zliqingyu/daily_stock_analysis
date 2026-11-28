@@ -12,4 +12,8 @@ if [ -n "$EXCLUDE" ]; then
 else
   export EMAIL_RECEIVERS="${EMAIL_RECEIVERS:-}"
 fi
+if [ -z "$EMAIL_RECEIVERS" ]; then
+  echo "$(date '+%F %T') 触价提醒无收件人, 跳过" >> "logs/price_alert_$(date +%Y%m%d).log"
+  exit 0
+fi
 python scripts/price_alert_email.py >> "logs/price_alert_$(date +%Y%m%d).log" 2>&1

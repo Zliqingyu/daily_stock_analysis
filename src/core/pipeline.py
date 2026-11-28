@@ -1003,9 +1003,10 @@ class StockAnalysisPipeline:
                 source = getattr(realtime_quote, 'source', None)
                 source_name = getattr(source, 'value', source)
                 source_name = str(source_name) if source_name is not None else 'unknown'
-                open_p = getattr(realtime_quote, 'open_price', None) or getattr(
-                    realtime_quote, 'pre_close', None
-                ) or yesterday_close or orig_today.get('open') or price
+                open_p = (getattr(realtime_quote, 'open_price', None)
+                          or orig_today.get('open')
+                          or getattr(realtime_quote, 'pre_close', None)
+                          or yesterday_close or price)
                 high_p = getattr(realtime_quote, 'high', None) or price
                 low_p = getattr(realtime_quote, 'low', None) or price
                 vol = getattr(realtime_quote, 'volume', None)

@@ -138,7 +138,11 @@ def tencent_quotes(codes):
     out = {}
     if not codes:
         return out
-    full = ",".join((f"sh{c}" if c[0] in "56" else f"sz{c}") for c in codes)
+    full = ",".join(
+        (c if c.startswith(("sh", "sz", "bj")) else
+         f"bj{c}" if c.startswith(("4", "8", "92")) else
+         f"sh{c}" if c.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{c}")
+        for c in codes)
     import urllib.request
     req = urllib.request.Request(f"https://qt.gtimg.cn/q={full}", headers={"User-Agent": "Mozilla/5.0"})
     try:
@@ -152,7 +156,7 @@ def tencent_quotes(codes):
         p = line.split("~")
         if len(p) > 3:
             k = p[0].split("=")[0][-8:]
-            sym = k[2:] if k[:2] in ("sh", "sz") else k
+            sym = k[2:] if k[:2] in ("sh", "sz", "bj") else k
             try:
                 out[sym] = {"price": float(p[3]), "name": p[1]}
             except ValueError:
@@ -194,7 +198,7 @@ def main():
         return 0
     levels = extract_levels(str(report))
     unified_levels = load_unified_levels()
-    if unified_levels is not None:
+    if unified_levels:
         levels = unified_levels
         log(f"触价点位来自一体化执行清单: {len(levels)}条")
     # Lock the exit plan: stop may only move up, target may never move down.

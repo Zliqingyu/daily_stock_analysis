@@ -541,6 +541,7 @@ class AkshareFetcher(BaseFetcher):
             api_elapsed = _time.time() - api_start
 
             if df is not None and not df.empty:
+                df.attrs["volume_unit"] = "lots"
                 logger.info(f"[API返回] ak.stock_zh_a_hist 成功: {len(df)} 行, 耗时 {api_elapsed:.2f}s")
                 return df
             else:
@@ -895,9 +896,13 @@ class AkshareFetcher(BaseFetcher):
         # 重命名列
         df = df.rename(columns=column_mapping)
         
+        # 东方财富成交量单位为手，统一换算为股
+        if df.attrs.get("volume_unit") == "lots" and "volume" in df.columns:
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce") * 100
+
         # 添加股票代码列
         df['code'] = stock_code
-        
+
         # 只保留需要的列
         keep_cols = ['code'] + STANDARD_COLUMNS
         existing_cols = [col for col in keep_cols if col in df.columns]

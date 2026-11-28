@@ -33,6 +33,7 @@ def fetch_quotes(symbols):
         return {}
     codes = [s if s.startswith(("sh", "sz", "bj")) else
              (f"bj{s}" if s.startswith(("4", "8", "92")) else
+              f"sz{s}" if s.startswith(("123", "127", "128")) else
               f"sh{s}" if s.startswith(("11", "12", "13", "5", "6", "9")) else f"sz{s}")
              for s in symbols]
     out = {}
@@ -46,7 +47,7 @@ def fetch_quotes(symbols):
                 p = line.split("~")
                 if len(p) > 38:
                     k = p[0].split("=")[0][-8:]
-                    sym = k[2:] if k[:2] in ("sh", "sz") else k
+                    sym = k[2:] if k[:2] in ("sh", "sz", "bj") else k
                     try:
                         price, prev = float(p[3]), float(p[4])
                         high, low = float(p[33]), float(p[34])

@@ -863,7 +863,6 @@ class NotificationService(
 
         # Issue #262: summary_only 时仅输出摘要，跳过个股详情
         if self._report_summary_only:
-            report_lines.extend([f"## 📊 {labels['summary_heading']}", ""])
             for r in sorted_results:
                 signal_text, emoji, _ = self._get_signal_level(r)
                 report_lines.append(
@@ -1327,7 +1326,8 @@ class NotificationService(
                     .filter(PortfolioTrade.side == "sell")
                     .filter(PortfolioTrade.trade_date >= cutoff)
                     .all())
-                pos_syms = {r.symbol for r in rows if (r.quantity or 0) > 0}
+                pos_syms = {"".join(c for c in r.symbol if c.isdigit())
+                            for r in rows if (r.quantity or 0) > 0}
                 for r in sold_rows:
                     c = "".join(ch for ch in (r.symbol or "") if ch.isdigit())
                     if c and c not in pos_syms:

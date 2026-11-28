@@ -221,6 +221,8 @@ class TickFlowFetcher(BaseFetcher):
         # TickFlow daily volume is in lots for A-shares; project standard is shares.
         normalized["volume"] = self._cn_lots_to_shares(raw.get("volume"))
 
+        normalized = normalized.dropna(subset=["date", "close", "volume"])
+        normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
         if "pct_chg" in raw.columns:
             normalized["pct_chg"] = pd.to_numeric(raw["pct_chg"], errors="coerce")
         elif "change_pct" in raw.columns:
@@ -228,9 +230,6 @@ class TickFlowFetcher(BaseFetcher):
         else:
             close = pd.to_numeric(normalized["close"], errors="coerce")
             normalized["pct_chg"] = close.pct_change().fillna(0.0) * 100.0
-
-        normalized = normalized.dropna(subset=["date", "close", "volume"])
-        normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
         return normalized[["code", *STANDARD_COLUMNS]]
 
     @staticmethod

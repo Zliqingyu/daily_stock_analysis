@@ -197,7 +197,8 @@ def main():
     plan["equity"] = round(deploy_equity, 2)
     plan["total_equity"] = round(equity, 2)
     plan["threshold"] = args.threshold
-    md = build_markdown(plan, current, prices, equity, args.threshold, outside, last_prices)
+    md = build_markdown(plan, current, prices, plan["equity"], args.threshold,
+                        outside, last_prices)
 
 
     (out_dir / "rotation_orders.json").write_text(

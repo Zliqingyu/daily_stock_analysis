@@ -5,6 +5,7 @@
 
 import copy
 import logging
+import math
 import os
 import uuid
 from datetime import datetime, timezone
@@ -47,6 +48,14 @@ from src.services.screening.snapshot import fetch_snapshot_with_fallback
 from src.services.screening.strategy import load_all_strategies
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_num(value) -> float:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
 
 
 def screen(
@@ -601,9 +610,9 @@ def _df_to_picks(df: pd.DataFrame) -> list[Pick]:
             name=str(row.get("name", row.get("名称", row.get("股票名称", "")))),
             screen_score=float(row.get("screen_score", 0)),
             final_score=float(row.get("screen_score", 0)),
-            price=float(row.get("price", row.get("最新价", 0)) or 0),
-            change_pct=float(row.get("change_pct", row.get("涨跌幅", 0)) or 0),
-            amount=float(row.get("amount", row.get("成交额", 0)) or 0),
+            price=_safe_num(row.get("price", row.get("最新价", 0))),
+            change_pct=_safe_num(row.get("change_pct", row.get("涨跌幅", 0))),
+            amount=_safe_num(row.get("amount", row.get("成交额", 0))),
             total_mv=_safe_float(row.get("total_mv", row.get("总市值"))),
             turnover_rate=_safe_float(row.get("turnover_rate", row.get("换手率"))),
             volume_ratio=_safe_float(row.get("volume_ratio", row.get("量比"))),

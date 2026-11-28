@@ -191,7 +191,8 @@ def simulate(op, cl, cl_qfq, tech, bank, capital, lot, threshold, max_pos,
                 cash -= delta * px + fee
                 shares[c] += delta
                 trades += 1
-        equity = cash + sum(shares[c] * cl[c].iloc[i] for c in op.columns)
+        equity = cash + sum(shares[c] * cl[c].iloc[i] for c in op.columns
+                            if shares[c] and pd.notna(cl[c].iloc[i]))
         curve.append(equity)
 
     return pd.Series(curve, index=op.index[begin:]), trades

@@ -1282,7 +1282,14 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
         else:
             data_quality = "partial"
 
-        score = int(round(breadth_score * 0.45 + index_score * 0.35 + limit_score * 0.20))
+        weights = {"breadth": 0.45, "index": 0.35, "limit": 0.20}
+        available = [k for k, v in dimensions.items() if v["available"]]
+        total_weight = sum(weights[k] for k in available)
+        if total_weight > 0:
+            score = int(round(
+                sum(dimensions[k]["score"] * weights[k] for k in available) / total_weight))
+        else:
+            score = 50
         if self._get_review_language() == "en":
             if score >= 70:
                 label = "risk-on"

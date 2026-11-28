@@ -10,6 +10,7 @@ Writes data/unified_plan.json and data/unified_plan.md. Advice only; no orders.
 """
 import argparse
 import json
+import re
 import sqlite3
 import sys
 from datetime import date, datetime
@@ -102,15 +103,19 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
             action, qty, trigger, basis = "持仓保护", held, "持仓保护", "目标未变，保留止损止盈"
         elif rebalance and delta > 0:
             if ideal and not should_trade(ideal, held * val_px, equity, threshold):
-                continue
-            action, qty, trigger, basis = "买入", delta, "次日开盘价执行", "月度轮动目标加仓"
-            if not entry:
+                if held and (stop or tp):
+                    action, qty, trigger, basis = "持仓保护", held, "持仓保护", "低于阈值，保留止损止盈"
+                else:
+                    continue
+            else:
+                action, qty, trigger, basis = "买入", delta, "次日开盘价执行", "月度轮动目标加仓"
+            if action == "买入" and not entry:
                 action, qty = "暂缓", delta
                 basis = "缺参考价，按目标股数人工执行"
-            elif warnings:
+            elif action == "买入" and warnings:
                 action, qty = "暂缓", delta
                 basis = "点位不满足硬规则：" + "; ".join(warnings)
-            else:
+            elif action == "买入":
                 affordable = int(max(0, available_cash) * 0.95 // (budget_px * 100)) * 100 if budget_px else 0
                 qty = min(qty, affordable)
                 available_cash -= qty * budget_px
@@ -152,6 +157,31 @@ def render_markdown(plan, actions):
     return "\n".join(lines)
 
 
+def fallback_levels_from_report(report, codes, known):
+    """Recover stop levels for low-score holdings from detail paragraphs."""
+    if not report:
+        return []
+    text = Path(report).read_text(encoding="utf-8", errors="replace")
+    out = []
+    for code in codes:
+        if code in known:
+            continue
+        starts = [m.start() for m in re.finditer(re.escape(code), text)]
+        if not starts:
+            continue
+        pos = starts[-1]
+        end = text.find("\n## ", pos)
+        seg = text[pos: end if end != -1 else len(text)]
+        name_match = re.search(r"##\s+[^\n]*?([^\s#*]+)\s*\(" + re.escape(code) + r"\)", text)
+        stop_match = (re.search(r"清仓止损位[：:]?\s*([\d.]+)", seg)
+                      or re.search(r"([\d.]+)\s*止损位", seg)
+                      or re.search(r"跌破\s*([\d.]+)", seg))
+        if stop_match:
+            out.append({"code": code, "name": name_match.group(1) if name_match else code,
+                        "entry": 0.0, "stop": float(stop_match.group(1)), "tp": 0.0})
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--rotation", default=str(HOME / "data" / "rotation_orders.json"))
@@ -175,6 +205,7 @@ def main():
     report = latest_report()
     levels = extract_levels(str(report)) if report else []
     cash, holdings = load_account()
+    levels += fallback_levels_from_report(report, holdings, {l["code"] for l in levels})
     equity = cash + sum(h["qty"] * h["price"] for h in holdings.values())
     actions = build_plan(plan, levels, cash, holdings)
     md = render_markdown(plan, actions)
