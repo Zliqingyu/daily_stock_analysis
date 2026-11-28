@@ -51,6 +51,8 @@ echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
 if [ "$ROT_EXIT" -ne 0 ]; then
   .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
 fi
+python scripts/unified_plan.py >> "$LOG" 2>&1
+echo "[$(date +%T)] unified plan exit $?" >> "$LOG"
 python scripts/trading_assistant.py >> "$LOG" 2>&1
 python scripts/send_digest_email.py >> "$LOG" 2>&1
 echo "[$(date +%T)] digest email exit $?" >> "$LOG"

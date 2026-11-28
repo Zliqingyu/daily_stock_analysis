@@ -1,4 +1,6 @@
-from scripts.price_alert_email import rotation_scope
+from datetime import date
+
+from scripts.price_alert_email import rotation_scope, load_unified_levels
 
 
 def test_rotation_scope_on_rebalance_day():
@@ -20,6 +22,19 @@ def test_rotation_scope_non_rebalance_suppresses_buys():
     assert buy == set()
     assert sell == set()
     assert outside == {"600036"}
+
+
+def test_unified_levels_are_loaded(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "unified_plan.json").write_text(
+        '{"rotation": {"as_of": "' + date.today().isoformat() + '"},'
+        '"actions": [{"code":"600036","name":"招商银行","entry":42.0,'
+        '"stop":41.0,"take_profit":45.0,"action":"买入"}]}', encoding="utf-8")
+    monkeypatch.setattr("scripts.price_alert_email.HOME", tmp_path)
+    levels = load_unified_levels()
+    assert len(levels) == 1
+    assert levels[0]["entry"] == 42.0
 
 
 def test_rotation_scope_without_plan():

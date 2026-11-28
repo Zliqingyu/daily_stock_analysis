@@ -78,6 +78,10 @@ python scripts/rotation_orders.py --force-rebalance   # 手动触发一次可执
 
 输出包含科技腿权重、在场/空仓标的、银行腿等权目标、整数股目标股数及估算剩余现金。股数按最新收盘价估算，实际成交价是下一交易日开盘价，会有偏差。
 
+## 一体化执行清单
+
+`scripts/unified_plan.py` 把月度轮动目标、日报价位、当前持仓现金和 DSA 硬规则合成一张买卖执行清单，输出到 `data/unified_plan.md/.json`，并放在邮件最前面。回测结论是：调仓按**次日开盘价**执行收益最高；挂限价等回落或日内择时会把年化从 8.26% 降到约 3%。因此日报价位只用于风险校验和盘中保护，不作为延迟成交的理由。
+
 ## 每日挂单清单接入
 
 `scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 先生成轮动目标，再让 `trading_assistant.py` 读取它生成每日挂单建议，最后由 `send_digest_email.py` 把轮动段追加到每晚邮件中，邮件数量不变。

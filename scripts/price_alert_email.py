@@ -72,6 +72,29 @@ def load_rotation_plan():
         return None
 
 
+def load_unified_levels():
+    """触价点位优先来自一体化执行清单；过期或缺失则回退日报 extract_levels。"""
+    path = HOME / "data" / "unified_plan.json"
+    try:
+        payload = json.load(open(path, encoding="utf-8"))
+        plan = payload.get("rotation") or {}
+        as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+        if (datetime.now().date() - as_of).days > 4:
+            return None
+        levels = []
+        for a in payload.get("actions") or []:
+            levels.append({
+                "code": a["code"], "name": a.get("name", ""),
+                "entry": float(a.get("entry") or 0),
+                "stop": float(a.get("stop") or 0),
+                "tp": float(a.get("take_profit") or 0),
+                "unified_action": a.get("action", ""),
+            })
+        return levels
+    except Exception:
+        return None
+
+
 def rotation_scope(plan, held):
     """返回 (是否调仓日, 可买集合, 可卖/减仓集合, 轮动外持仓集合)。"""
     if not plan:
@@ -146,6 +169,10 @@ def main():
         log("无日报文件, 跳过")
         return 0
     levels = extract_levels(str(report))
+    unified_levels = load_unified_levels()
+    if unified_levels is not None:
+        levels = unified_levels
+        log(f"触价点位来自一体化执行清单: {len(levels)}条")
     # Lock the exit plan: stop may only move up, target may never move down.
     locks = load_locks(str(LOCK_PATH))
     before = {l["code"]: (l.get("stop"), l.get("tp")) for l in levels}
