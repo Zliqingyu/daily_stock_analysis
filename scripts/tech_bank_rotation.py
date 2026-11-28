@@ -157,11 +157,22 @@ def simulate_finite_capital(op, cl, tech_codes, bank_codes, fast, slow,
             px = op[c].iloc[i]
             desired = int(target[c] // (px * lot_size)) * lot_size
             delta = desired - shares[c]
+            if delta > 0:
+                # Trim buys so cash, including fees, never goes negative.
+                while delta > 0:
+                    fee = (trade_cost(delta * px, op.index[i], False)
+                           if real_fees else delta * px * cost)
+                    if delta * px + fee <= cash:
+                        break
+                    delta -= lot_size
+                else:
+                    fee = 0.0
             if delta:
-                fee = (trade_cost(abs(delta) * px, op.index[i], delta < 0)
-                       if real_fees else abs(delta) * px * cost)
+                if delta < 0:
+                    fee = (trade_cost(abs(delta) * px, op.index[i], True)
+                           if real_fees else abs(delta) * px * cost)
                 cash -= delta * px + fee
-                shares[c] = desired
+                shares[c] += delta
         equity_path.append(cash + sum(shares[c] * cl[c].iloc[i] for c in codes))
 
     return pd.Series(equity_path, index=op.index[1:]), shares, cash

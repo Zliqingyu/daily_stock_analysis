@@ -25,6 +25,36 @@ def test_trading_assistant_prompts_include_three_modules_and_guardrails():
         assert guard in text
 
 
+def test_fallback_rotation_without_actions_is_not_labelled_authoritative():
+    from scripts.trading_assistant import build_trading_assistant_prompts
+
+    rotation = {
+        "as_of": "2026-11-27",
+        "is_rebalance_day": True,
+        "target_shares": {"600036": 200, "601166": 300},
+    }
+    text = build_trading_assistant_prompts(
+        {"positions": [], "cash": 1000.0}, [], "2026-11-27", rotation)
+
+    assert "target_shares" in text
+    assert "actions 数组是唯一权威买卖清单" not in text
+
+
+def test_unified_rotation_with_actions_keeps_authority_clause():
+    from scripts.trading_assistant import build_trading_assistant_prompts
+
+    rotation = {
+        "as_of": "2026-11-27",
+        "is_rebalance_day": True,
+        "target_shares": {"600036": 200},
+        "actions": [{"symbol": "600036", "action": "BUY", "quantity": 200}],
+    }
+    text = build_trading_assistant_prompts(
+        {"positions": [], "cash": 1000.0}, [], "2026-11-27", rotation)
+
+    assert "actions 数组是唯一权威买卖清单" in text
+
+
 def test_load_portfolio_uses_total_cash_field(monkeypatch):
     import scripts.trading_assistant as ta
 

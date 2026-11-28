@@ -99,7 +99,7 @@ def run_strategy(rows, name):
         return cagr(closes[-1] / closes[start], years), 1
 
     def buy(i, px, sl=None):
-        nonlocal equity, pos, entry, stop, trades
+        nonlocal pos, entry, stop, trades
         if not pos:
             pos, entry, stop = True, px, sl
             trades += 1

@@ -7,7 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.config import Config, DEFAULT_ALPHASIFT_INSTALL_SPEC, setup_env
+from src.config import (
+    Config,
+    DEFAULT_ALPHASIFT_INSTALL_SPEC,
+    normalize_tickflow_kline_adjust,
+    setup_env,
+)
 
 
 class ConfigEnvCompatibilityTestCase(unittest.TestCase):
@@ -101,6 +106,21 @@ class ConfigEnvCompatibilityTestCase(unittest.TestCase):
             config = Config._load_from_env()
 
         self.assertEqual(config.market_review_region, "cn")
+
+    @patch("src.config.setup_env")
+    @patch.object(Config, "_parse_litellm_yaml", return_value=[])
+    def test_tickflow_kline_adjust_defaults_to_forward(
+        self, _mock_parse_litellm_yaml, _mock_setup_env
+    ):
+        self.assertEqual(normalize_tickflow_kline_adjust(None), "forward")
+        self.assertEqual(normalize_tickflow_kline_adjust(""), "forward")
+        with self.assertLogs("src.config", level="WARNING") as logs:
+            self.assertEqual(normalize_tickflow_kline_adjust("bogus"), "forward")
+        self.assertIn("falling back to forward", "\n".join(logs.output))
+
+        with patch.dict(os.environ, {"STOCK_LIST": "600519"}, clear=True):
+            config = Config._load_from_env()
+        self.assertEqual(config.tickflow_kline_adjust, "forward")
 
     @patch("src.config.setup_env")
     @patch.object(Config, "_parse_litellm_yaml", return_value=[])

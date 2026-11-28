@@ -208,7 +208,8 @@ class TickFlowFetcher(BaseFetcher):
         return raw_df.copy()
 
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        raw = self._coerce_frame(df)
+        # Reset a possibly duplicated source index before using row positions.
+        raw = self._coerce_frame(df).reset_index(drop=True)
         if raw.empty:
             return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
 
@@ -222,18 +223,17 @@ class TickFlowFetcher(BaseFetcher):
         # TickFlow daily volume is in lots for A-shares; project standard is shares.
         normalized["volume"] = self._cn_lots_to_shares(raw.get("volume"))
 
+        # Carry the source row position so pct values follow retained rows even
+        # when the raw order is shuffled or some rows are dropped below.
+        normalized["_source_row"] = raw.index
         normalized = normalized.dropna(subset=["date", "close", "volume"])
         normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
         if "pct_chg" in raw.columns or "change_pct" in raw.columns:
-            # Map by date: raw rows may be unordered and some are dropped above,
-            # so assigning the raw column positionally would mismatch prices.
             if "pct_chg" in raw.columns:
                 source = pd.to_numeric(raw["pct_chg"], errors="coerce")
             else:
                 source = self._ratio_series_to_percent(raw["change_pct"])
-            by_date = pd.Series(source.to_numpy(), index=pd.DatetimeIndex(raw_dates))
-            by_date = by_date[by_date.index.notna()].groupby(level=0).last()
-            normalized["pct_chg"] = normalized["date"].map(by_date)
+            normalized["pct_chg"] = source.reindex(normalized["_source_row"]).to_numpy()
         else:
             close = pd.to_numeric(normalized["close"], errors="coerce")
             normalized["pct_chg"] = close.pct_change().fillna(0.0) * 100.0
@@ -272,14 +272,14 @@ class TickFlowFetcher(BaseFetcher):
 
     @staticmethod
     def _normalize_adjust(value: Optional[str]) -> str:
-        normalized = (value or "none").strip().lower()
+        normalized = (value or "forward").strip().lower()
         if normalized in _SUPPORTED_KLINE_ADJUSTS:
             return normalized
         logger.warning(
-            "Invalid TICKFLOW_KLINE_ADJUST=%r; falling back to none",
+            "Invalid TICKFLOW_KLINE_ADJUST=%r; falling back to forward",
             value,
         )
-        return "none"
+        return "forward"
 
     @classmethod
     def _ratio_to_percent(cls, value: Any) -> Optional[float]:

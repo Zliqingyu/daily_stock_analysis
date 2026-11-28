@@ -82,28 +82,52 @@ def test_simulate_finite_capital_uses_integer_lots_and_no_leverage():
     assert equity.iloc[-1] > 0
 
 
+def test_simulate_finite_capital_caps_buys_by_cash_including_fees(monkeypatch):
+    codes = [f"60000{i}" for i in range(6)]
+    idx = pd.date_range("2025-01-01", periods=5, freq="B")
+    # Every target wants 200 shares at 10 (2000 each); six 5-yuan minimum
+    # commissions overspend the 12000 budget unless the last buy is trimmed.
+    op = pd.DataFrame(10.0, index=idx, columns=codes)
+    cl = op * 1.02
+    monkeypatch.setattr(
+        tbr, "macd_signal",
+        lambda close, fast, slow, signal: pd.Series(1.0, index=close.index),
+    )
+
+    equity, shares, cash = tbr.simulate_finite_capital(
+        op, cl, codes, [], 26, 52, 5,
+        capital=12_000, lot_size=100, cost=0.001)
+
+    assert cash >= 0
+    assert all(s % 100 == 0 for s in shares.values())
+    assert [shares[c] for c in codes] == [200] * 5 + [100]
+    assert abs(cash - 970.0) < 1e-9
+    assert equity.iloc[-1] > 0
+
+
 def test_simulate_finite_capital_charges_trade_fees_once(monkeypatch):
-    idx = pd.date_range("2021-01-01", periods=80, freq="B")
-    prices = {c: np.linspace(10 + i, 20 + i, len(idx))
-              for i, c in enumerate(["600001", "600002", "000001", "000002"])}
-    op = pd.DataFrame(prices, index=idx)
+    idx = pd.date_range("2021-01-01", periods=3, freq="B")
+    op = pd.DataFrame({"600001": [10.0, 10.0, 10.0]}, index=idx)
+    monkeypatch.setattr(
+        tbr, "macd_signal",
+        lambda close, fast, slow, signal: pd.Series(1.0, index=close.index),
+    )
     calls = []
 
     def fake_cost(value, day, is_sell):
         calls.append((float(value), bool(is_sell)))
-        return 5.0
+        return 7.0
 
     monkeypatch.setattr(tbr, "trade_cost", fake_cost)
     capital = 10_000.0
-    _, _, cash = tbr.simulate_finite_capital(
-        op, op * 1.01, ["600001", "600002"], ["000001", "000002"],
-        26, 52, 5, capital=capital, lot_size=100, cost=0.001)
+    _, shares, cash = tbr.simulate_finite_capital(
+        op, op * 1.02, ["600001"], [], 26, 52, 5,
+        capital=capital, lot_size=100, cost=0.001)
 
-    expected = capital + sum(
-        value if is_sell else -value for value, is_sell in calls
-    ) - 5.0 * len(calls)
     assert calls
-    assert abs(cash - expected) < 1e-6
+    assert shares["600001"] == 900
+    # One executed buy of 9000 notional pays the 7-yuan fee exactly once.
+    assert abs(cash - (capital - 9_000 - 7.0)) < 1e-6
 
 
 def test_simulate_finite_capital_without_bank_leg_keeps_cash():

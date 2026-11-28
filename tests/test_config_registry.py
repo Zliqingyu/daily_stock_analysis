@@ -817,5 +817,15 @@ class TestMarketReviewFieldsRegistered(unittest.TestCase):
         self.assertIn("MARKET_REVIEW_REGION", field_keys)
 
 
+class TestTickFlowKlineAdjustDefaults(unittest.TestCase):
+    def test_registry_default_matches_runtime_default(self):
+        field = get_field_definition("TICKFLOW_KLINE_ADJUST")
+        self.assertEqual(field["default_value"], "forward")
+        self.assertEqual(
+            field["options"],
+            ["none", "forward", "backward", "forward_additive", "backward_additive"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

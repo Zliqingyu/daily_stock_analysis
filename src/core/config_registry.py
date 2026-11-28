@@ -897,14 +897,14 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "TICKFLOW_KLINE_ADJUST": {
         "title": "TickFlow K-line Adjust",
-        "description": "Adjustment mode for TickFlow daily K-lines. Default none preserves the existing unadjusted technical-indicator baseline.",
+        "description": "Adjustment mode for TickFlow daily K-lines. Default forward uses forward-adjusted prices; none keeps the unadjusted baseline.",
         "category": "data_source",
         "data_type": "string",
         "ui_control": "select",
         "is_sensitive": False,
         "is_required": False,
         "is_editable": True,
-        "default_value": "none",
+        "default_value": "forward",
         "options": ["none", "forward", "backward", "forward_additive", "backward_additive"],
         "validation": {},
         "display_order": 17,
@@ -4580,7 +4580,7 @@ _FIELD_HELP_METADATA: Dict[str, Dict[str, Any]] = {
     },
     "TICKFLOW_KLINE_ADJUST": {
         "help_key": "settings.data_source.TICKFLOW_KLINE_ADJUST",
-        "examples": ["TICKFLOW_KLINE_ADJUST=none"],
+        "examples": ["TICKFLOW_KLINE_ADJUST=forward"],
         "docs": _DOC_FULL_GUIDE_DATA_SOURCE,
     },
     "TICKFLOW_BATCH_DAILY_ENABLED": {
