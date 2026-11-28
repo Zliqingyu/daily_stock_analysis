@@ -41,10 +41,10 @@ python scripts/tech_bank_rotation.py --start 20160101 --capital 100000 --lot-siz
 
 ## 低换手现实版
 
-`scripts/rotation_lowfreq_backtest.py` 加入月度/周度调仓、最小偏离阈值和最多持仓数，默认月度、5% 阈值、最多 10 只、真实费用：
+`scripts/rotation_lowfreq_backtest.py` 加入月度/周度调仓、最小偏离阈值和最多持仓数，默认月度、5% 阈值、最多 12 只、真实费用：
 
 ```bash
-python scripts/rotation_lowfreq_backtest.py --freq M --threshold 0.05 --max-pos 10
+python scripts/rotation_lowfreq_backtest.py --freq M --threshold 0.05 --max-pos 12
 ```
 
 价格口径是"原始价成交、前复权估值"：
