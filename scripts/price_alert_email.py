@@ -58,6 +58,32 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False)
 
 
+def load_rotation_plan():
+    """最近一次晚间轮动目标；过期则忽略，避免盘中用僵尸计划。"""
+    path = HOME / "data" / "rotation_orders.json"
+    try:
+        plan = json.load(open(path, encoding="utf-8"))
+        as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+        if (datetime.now().date() - as_of).days > 4:
+            log(f"轮动计划过期 as_of={plan['as_of']}, 盘中按原挂单逻辑")
+            return None
+        return plan
+    except Exception:
+        return None
+
+
+def rotation_scope(plan, held):
+    """返回 (是否调仓日, 可买集合, 可卖/减仓集合, 轮动外持仓集合)。"""
+    if not plan:
+        return None, set(), set(), set()
+    targets = plan.get("target_shares") or {}
+    rebalance = bool(plan.get("is_rebalance_day"))
+    buy = {c for c, t in targets.items() if t > held.get(c, 0)} if rebalance else set()
+    sell = {c for c, t in targets.items() if t < held.get(c, 0)} if rebalance else set()
+    outside = {c for c in held if c not in targets}
+    return rebalance, buy, sell, outside
+
+
 def latest_report():
     reps = sorted((p for p in (HOME / "reports").glob("report_*.md")
                    if not p.name.startswith("report_alphasift_")),
@@ -134,6 +160,13 @@ def main():
         if warnings:
             log(f"点位校验 {l['code']}: {'; '.join(warnings)}")
     held, cash = portfolio()
+    rotation = load_rotation_plan()
+    rebalance, rot_buy, rot_sell, rot_outside = rotation_scope(rotation, held)
+    tag = "[轮动调仓]" if rebalance else "[持仓保护]"
+    if rotation:
+        log(f"轮动过滤: as_of={rotation.get('as_of')} rebalance={rebalance} "
+            f"buy={','.join(sorted(rot_buy)) or '-'} sell={','.join(sorted(rot_sell)) or '-'} "
+            f"outside={','.join(sorted(rot_outside)) or '-'}")
 
     quote_codes = {l["code"] for l in levels}
     quote_codes |= set(held)
@@ -162,13 +195,22 @@ def main():
         held_qty = held.get(code, {}).get("qty")
 
         dec = alert_decisions(l, px, st)
+        if rotation:
+            is_held = code in held
+            if not is_held and code not in rot_buy and code not in rot_sell:
+                continue
+            if dec["buy"] and code not in rot_buy:
+                log(f"轮动过滤 {code}: 非调仓日或非目标股, 抑制买入提醒")
+                dec = dict(dec)
+                dec["buy"] = False
+                dec["reason"] = "轮动目标外"
 
         # 止损优先：一旦触发，当天该码不再出买入提醒，并撤销先前提示。
         if dec["stop"]:
             q_txt = f"持仓 {held_qty:,}股 — 按计划止损处理" if held_qty else "该信号作废, 勿接"
             prior = "；今日买入位提醒作废" if st.get("entry") else ""
             triggers.append(
-                f"🔴 止损位触达 | {nm} 现价 {px:.2f} < 计划止损位 {l['stop']:.2f}\n"
+                f"{tag} 🔴 止损位触达 | {nm} 现价 {px:.2f} < 计划止损位 {l['stop']:.2f}\n"
                 f"   → {q_txt}{prior}")
             st["stop"] = True
             action_locks[code] = {"action": "卖出", "until": plus_days(today, 30)}
@@ -195,7 +237,7 @@ def main():
                 else:
                     qty_txt = "挂单买入"
                 triggers.append(
-                    f"🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
+                    f"{tag} 🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
                     f"   → 可挂单买入 ({qty_txt}; 计划止损 {l.get('stop', 0) or '—'} / 止盈 {l.get('tp', 0) or '—'})")
                 st["entry"] = True
                 action_locks[code] = {"action": "买入", "until": plus_days(today, 3)}
@@ -204,10 +246,10 @@ def main():
             st["suppressed_buy"] = True
 
         # 全部止盈位: 触达 = 计划止盈
-        if l.get("tp", 0) > 0 and not st.get("tp") and px >= l["tp"]:
+        if l.get("tp", 0) > 0 and not st.get("tp") and px >= l["tp"] and (not rotation or code in held):
             q_txt = f"持仓 {held_qty:,}股 — 按计划止盈处理" if held_qty else ""
             triggers.append(
-                f"🎯 止盈位触达 | {nm} 现价 {px:.2f} ≥ 计划止盈位 {l['tp']:.2f}\n"
+                f"{tag} 🎯 止盈位触达 | {nm} 现价 {px:.2f} ≥ 计划止盈位 {l['tp']:.2f}\n"
                 f"   → {q_txt}")
             st["tp"] = True
 
