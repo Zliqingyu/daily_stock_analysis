@@ -56,6 +56,19 @@ def load_rotation_plan():
         return None
 
 
+def load_unified_plan():
+    path = HOME / "data" / "unified_plan.json"
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        plan = payload.get("rotation") or {}
+        plan["actions"] = payload.get("actions") or []
+        return plan
+    except Exception:
+        return None
+
+
 def load_trades(limit=20):
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -75,8 +88,9 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
     parts = [f"# DSA 交易助手 · {today}\n", GUARDRAILS, ""]
     parts.append("## 0. 月度轮动目标仓位（最高优先级）\n")
     parts.append(f"```json\n{rotation_text}\n```\n")
-    parts.append("注意：is_rebalance_day=false 时该表仅用于观察，不产生任何买卖单；"
-                 "只有 true 且偏离超过阈值时才按目标股数调仓。\n")
+    parts.append("注意：actions 数组是唯一权威买卖清单；其它个股分析只提供执行价位。"
+                 "is_rebalance_day=false 时该表仅用于观察，不产生任何买卖单；"
+                 "只有 true 或手动触发且偏离超过阈值时才按目标股数调仓。\n")
 
     parts.append("## 1. 持仓风控经理（Prompt）\n")
     parts.append("```text\n你是 DSA 的持仓风控经理。分析以下 A 股持仓，只做现货、不加杠杆：")
@@ -129,7 +143,7 @@ def main():
         today = datetime.now().strftime("%Y-%m-%d")
     portfolio = load_portfolio()
     trades = load_trades()
-    rotation = load_rotation_plan()
+    rotation = load_unified_plan() or load_rotation_plan()
     if rotation:
         try:
             as_of = datetime.strptime(rotation["as_of"], "%Y-%m-%d").date()

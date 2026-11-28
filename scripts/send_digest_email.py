@@ -71,6 +71,45 @@ def prepend_rotation_orders(body: str) -> str:
     return header + section + "\n\n---\n\n" + body
 
 
+def integrate_unified_plan(body: str) -> str:
+    """Put the single authoritative execution table inside the dashboard."""
+    path = HOME / "data" / "unified_plan.md"
+    meta = HOME / "data" / "unified_plan.json"
+    if not path.exists():
+        return body
+    warning = ""
+    if meta.exists():
+        try:
+            payload = json.loads(meta.read_text(encoding="utf-8"))
+            plan = payload.get("rotation") or payload
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                warning = "> ⚠️ 一体化执行清单过期（as_of=" + str(plan.get("as_of")) + "），今日不参考。\n\n"
+        except Exception:
+            warning = "> ⚠️ 一体化执行清单解析失败，今日不参考。\n\n"
+    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    if warning:
+        return warning + body
+    section = section.replace("## ✅ 一体化买卖执行清单（最高优先级）",
+                              "## ✅ 今日执行清单（唯一权威）", 1)
+    note = "> 下方「分析结果摘要」与个股详情只作为数据依据和执行价位参考，不作为独立买卖指令。\n\n"
+    lines = body.splitlines()
+    insert_at = None
+    for idx, line in enumerate(lines):
+        if line.startswith("# 🎯"):
+            insert_at = idx + 1
+            break
+    if insert_at is None:
+        for idx, line in enumerate(lines):
+            if "分析结果摘要" in line:
+                insert_at = idx
+                break
+    if insert_at is None:
+        return section + "\n\n---\n\n" + note + body
+    new_lines = lines[:insert_at] + ["", section, "", note.rstrip()] + lines[insert_at:]
+    return "\n".join(new_lines)
+
+
 def main(receivers=None):
     reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
                       if not p.name.startswith("report_alphasift_")),
@@ -79,7 +118,7 @@ def main(receivers=None):
         print("no report found")
         return 1
     body = reports[-1].read_text(encoding="utf-8", errors="replace")
-    body = prepend_rotation_orders(body)
+    body = integrate_unified_plan(body)
     sys.path.insert(0, str(HOME))
     from src.config import Config
     from src.notification_sender.email_sender import EmailSender

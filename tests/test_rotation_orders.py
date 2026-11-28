@@ -12,17 +12,19 @@ def test_append_rotation_orders(tmp_path, monkeypatch):
     assert "rotation" in out
 
 
-def test_rotation_section_is_first_in_email(tmp_path, monkeypatch):
+def test_unified_plan_is_integrated_into_dashboard(tmp_path, monkeypatch):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "rotation_orders.md").write_text("## 轮动目标", encoding="utf-8")
-    (data / "rotation_orders.json").write_text(
-        '{"as_of": "' + __import__("datetime").date.today().isoformat() + '"}',
+    (data / "unified_plan.md").write_text(
+        "## ✅ 一体化买卖执行清单（最高优先级）\n| 600036 | 买入 | 100 |", encoding="utf-8")
+    (data / "unified_plan.json").write_text(
+        '{"rotation": {"as_of": "' + __import__("datetime").date.today().isoformat() + '"}}',
         encoding="utf-8")
     monkeypatch.setattr(sd, "HOME", tmp_path)
-    out = sd.prepend_rotation_orders("# 决策仪表盘\n正文")
-    assert out.index("轮动目标") < out.index("决策仪表盘")
-    assert "决策优先级" in out
+    out = sd.integrate_unified_plan("# 🎯 2026-11-28 决策仪表盘\n\n## 📊 分析结果摘要\n正文")
+    assert "今日执行清单（唯一权威）" in out
+    assert out.index("今日执行清单") < out.index("分析结果摘要")
+    assert "不作为独立买卖指令" in out
 
 
 def test_append_rotation_orders_missing_file(tmp_path, monkeypatch):
