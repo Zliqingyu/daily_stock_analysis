@@ -62,11 +62,11 @@ def build_plan(rotation, levels, cash, holdings, max_actions=12):
 
         if rebalance and delta < 0:
             action, qty = "卖出", -delta
-            trigger = f"次日开盘价执行（报告参考止盈 {tp:.2f}）" if tp else "次日开盘价执行"
+            trigger = "次日开盘价执行"
             basis = "月度轮动目标减仓"
         elif rebalance and delta > 0:
             action, qty = "买入", delta
-            trigger = f"次日开盘价执行（报告买入参考 {entry:.2f}，不挂限价等回落）" if entry else "次日开盘价执行"
+            trigger = "次日开盘价执行"
             basis = "月度轮动目标加仓"
             affordable = int(max(0, cash * 0.95 // (entry * 100))) * 100 if entry else 0
             qty = min(qty, affordable)
@@ -75,7 +75,7 @@ def build_plan(rotation, levels, cash, holdings, max_actions=12):
                 basis = "点位不满足硬规则，暂缓：" + "; ".join(warnings)
         elif held > 0 and (stop or tp):
             action, qty = "持仓保护", held
-            trigger = f"止损 {stop or '—'} / 止盈 {tp or '—'}"
+            trigger = "持仓保护"
             basis = "非调仓日只做保护"
         else:
             continue
@@ -107,9 +107,10 @@ def render_markdown(plan, actions):
     for a in actions:
         emoji = {"买入": "🟢", "卖出": "🔴", "减仓": "🔴"}.get(a["action"], "🟡")
         name = a.get("name") or a["code"]
+        trigger = f"触发价 {a['trigger']} | " if a["action"] != "持仓保护" else ""
         lines.append(
             f"{emoji} **{name}({a['code']})**: {a['action']} | {a['quantity']}股 | "
-            f"触发价 {a['trigger']} | 止损 {a['stop'] or '—'} | 止盈 {a['take_profit'] or '—'} | "
+            f"{trigger}止损 {a['stop'] or '—'} | 止盈 {a['take_profit'] or '—'} | "
             f"{a['basis']}")
     return "\n".join(lines)
 
