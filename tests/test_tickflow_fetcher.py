@@ -198,6 +198,38 @@ class TestTickFlowFetcher(unittest.TestCase):
 
         self.assertAlmostEqual(df.iloc[1]["pct_chg"], 0.5)
 
+    def test_daily_pct_chg_follows_date_when_rows_are_reordered_and_dropped(self):
+        rows = pd.DataFrame(
+            [
+                {"symbol": "600519.SH", "trade_date": "2024-01-03", "close": 12, "volume": 300, "amount": 3000, "pct_chg": 20.0},
+                {"symbol": "600519.SH", "trade_date": "2024-01-01", "close": 10, "volume": 100, "amount": 1000, "pct_chg": 0.0},
+                {"symbol": "600519.SH", "trade_date": "2024-01-02", "close": None, "volume": 200, "amount": 2000, "pct_chg": 99.0},
+            ]
+        )
+        fetcher = TickFlowFetcher(api_key="sk-test")
+        fetcher._client = _FakeClient(daily_data=rows)
+
+        df = fetcher.get_daily_data("600519", start_date="2024-01-01", end_date="2024-01-05")
+
+        self.assertEqual(list(df["date"].dt.strftime("%Y-%m-%d")), ["2024-01-01", "2024-01-03"])
+        self.assertEqual(list(df["pct_chg"]), [0.0, 20.0])
+
+    def test_daily_change_pct_follows_date_when_rows_are_reordered(self):
+        rows = pd.DataFrame(
+            [
+                {"symbol": "600519.SH", "trade_date": "2024-01-03", "close": 12, "volume": 300, "amount": 3000, "change_pct": 0.2},
+                {"symbol": "600519.SH", "trade_date": "2024-01-01", "close": 10, "volume": 100, "amount": 1000, "change_pct": 0.0},
+                {"symbol": "600519.SH", "trade_date": "2024-01-02", "close": None, "volume": 200, "amount": 2000, "change_pct": 9.9},
+            ]
+        )
+        fetcher = TickFlowFetcher(api_key="sk-test")
+        fetcher._client = _FakeClient(daily_data=rows)
+
+        df = fetcher.get_daily_data("600519", start_date="2024-01-01", end_date="2024-01-05")
+
+        self.assertEqual(list(df["date"].dt.strftime("%Y-%m-%d")), ["2024-01-01", "2024-01-03"])
+        self.assertEqual(list(df["pct_chg"]), [0.0, 20.0])
+
     def test_coerce_frame_wraps_scalar_dict_as_one_row(self):
         df = TickFlowFetcher._coerce_frame({"symbol": "600519.SH", "revenue": 1.0})
 

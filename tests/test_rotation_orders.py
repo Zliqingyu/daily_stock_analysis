@@ -27,6 +27,19 @@ def test_unified_plan_is_integrated_into_dashboard(tmp_path, monkeypatch):
     assert "分析结果摘要" in out
 
 
+def test_fallback_rotation_email_matches_dashboard_format(tmp_path, monkeypatch):
+    """Both email paths put the plan at the top without extra priority prose."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "rotation_orders.md").write_text("## rotation\n- tech 20%", encoding="utf-8")
+    monkeypatch.setattr(sd, "HOME", tmp_path)
+
+    out = sd.prepend_rotation_orders("# 🎯 决策仪表盘\n\n正文")
+
+    assert out.startswith("## rotation")
+    assert "决策优先级" not in out
+
+
 def test_append_rotation_orders_missing_file(tmp_path, monkeypatch):
     monkeypatch.setattr(sd, "HOME", tmp_path)
     assert sd.append_rotation_orders("digest") == "digest"

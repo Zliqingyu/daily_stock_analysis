@@ -212,8 +212,9 @@ class TickFlowFetcher(BaseFetcher):
         if raw.empty:
             return pd.DataFrame(columns=["code", *STANDARD_COLUMNS])
 
+        raw_dates = self._extract_date_series(raw)
         normalized = pd.DataFrame()
-        normalized["date"] = self._extract_date_series(raw)
+        normalized["date"] = raw_dates
         normalized["code"] = normalize_stock_code(stock_code)
         for column in ("open", "high", "low", "close", "amount"):
             normalized[column] = pd.to_numeric(raw.get(column), errors="coerce")
@@ -223,10 +224,16 @@ class TickFlowFetcher(BaseFetcher):
 
         normalized = normalized.dropna(subset=["date", "close", "volume"])
         normalized = normalized.sort_values("date", ascending=True).reset_index(drop=True)
-        if "pct_chg" in raw.columns:
-            normalized["pct_chg"] = pd.to_numeric(raw["pct_chg"], errors="coerce")
-        elif "change_pct" in raw.columns:
-            normalized["pct_chg"] = self._ratio_series_to_percent(raw["change_pct"])
+        if "pct_chg" in raw.columns or "change_pct" in raw.columns:
+            # Map by date: raw rows may be unordered and some are dropped above,
+            # so assigning the raw column positionally would mismatch prices.
+            if "pct_chg" in raw.columns:
+                source = pd.to_numeric(raw["pct_chg"], errors="coerce")
+            else:
+                source = self._ratio_series_to_percent(raw["change_pct"])
+            by_date = pd.Series(source.to_numpy(), index=pd.DatetimeIndex(raw_dates))
+            by_date = by_date[by_date.index.notna()].groupby(level=0).last()
+            normalized["pct_chg"] = normalized["date"].map(by_date)
         else:
             close = pd.to_numeric(normalized["close"], errors="coerce")
             normalized["pct_chg"] = close.pct_change().fillna(0.0) * 100.0

@@ -89,7 +89,11 @@ def build_rotation(tech_codes, bank_codes, start, end, fast, slow, signal, cost,
         return pd.Series(1.0, index=df.index)
 
     tech_net, tech_weight = basket_returns(tech_codes, start, end, tech_signal, cost, adjust)
-    bank_net, _ = basket_returns(bank_codes, start, end, bank_signal, cost, adjust)
+    # An empty bank leg keeps the unused sleeve in cash instead of crashing.
+    if bank_codes:
+        bank_net, _ = basket_returns(bank_codes, start, end, bank_signal, cost, adjust)
+    else:
+        bank_net = pd.Series(0.0, index=tech_net.index)
     idx = tech_net.index.intersection(bank_net.index)
     tech_net, tech_weight = tech_net.loc[idx], tech_weight.loc[idx]
     bank_net = bank_net.loc[idx]
@@ -145,11 +149,10 @@ def simulate_finite_capital(op, cl, tech_codes, bank_codes, fast, slow,
         tech_on = [c for c in tech_codes if tech_signals[c].iloc[i - 1] == 1]
         target = {c: equity / len(tech_codes) if c in tech_on else 0.0
                   for c in tech_codes}
-        bank_share = (1 - len(tech_on) / len(tech_codes)) / len(bank_codes)
+        bank_share = (1 - len(tech_on) / len(tech_codes)) / len(bank_codes) if bank_codes else 0.0
         for c in bank_codes:
             target[c] = equity * bank_share
 
-        total_fee = 0.0
         for c in codes:
             px = op[c].iloc[i]
             desired = int(target[c] // (px * lot_size)) * lot_size
@@ -157,10 +160,8 @@ def simulate_finite_capital(op, cl, tech_codes, bank_codes, fast, slow,
             if delta:
                 fee = (trade_cost(abs(delta) * px, op.index[i], delta < 0)
                        if real_fees else abs(delta) * px * cost)
-                total_fee += fee
                 cash -= delta * px + fee
                 shares[c] = desired
-        cash -= total_fee
         equity_path.append(cash + sum(shares[c] * cl[c].iloc[i] for c in codes))
 
     return pd.Series(equity_path, index=op.index[1:]), shares, cash

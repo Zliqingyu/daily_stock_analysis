@@ -22,6 +22,8 @@ HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 sys.path.insert(0, str(HOME / "scripts"))
 
+from scripts import report_freshness  # noqa: E402
+
 LOG = HOME / "logs" / f"price_alert_{datetime.now():%Y%m%d}.log"
 STATE = os.path.expanduser("~/.price_alert_state.json")
 ACTION_LOCKS = HOME / "data" / "action_locks.json"
@@ -124,13 +126,7 @@ def rotation_scope(plan, held):
 
 
 def latest_report():
-    reps = sorted((p for p in (HOME / "reports").glob("report_*.md")
-                   if not p.name.startswith("report_alphasift_")),
-                  key=lambda p: p.stat().st_mtime)
-    latest = reps[-1] if reps else None
-    if latest and date.today().strftime("%Y%m%d") not in latest.name:
-        return None
-    return latest
+    return report_freshness.latest_report(HOME / "reports")
 
 
 def tencent_quotes(codes):

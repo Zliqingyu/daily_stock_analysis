@@ -82,6 +82,57 @@ def test_simulate_finite_capital_uses_integer_lots_and_no_leverage():
     assert equity.iloc[-1] > 0
 
 
+def test_simulate_finite_capital_charges_trade_fees_once(monkeypatch):
+    idx = pd.date_range("2021-01-01", periods=80, freq="B")
+    prices = {c: np.linspace(10 + i, 20 + i, len(idx))
+              for i, c in enumerate(["600001", "600002", "000001", "000002"])}
+    op = pd.DataFrame(prices, index=idx)
+    calls = []
+
+    def fake_cost(value, day, is_sell):
+        calls.append((float(value), bool(is_sell)))
+        return 5.0
+
+    monkeypatch.setattr(tbr, "trade_cost", fake_cost)
+    capital = 10_000.0
+    _, _, cash = tbr.simulate_finite_capital(
+        op, op * 1.01, ["600001", "600002"], ["000001", "000002"],
+        26, 52, 5, capital=capital, lot_size=100, cost=0.001)
+
+    expected = capital + sum(
+        value if is_sell else -value for value, is_sell in calls
+    ) - 5.0 * len(calls)
+    assert calls
+    assert abs(cash - expected) < 1e-6
+
+
+def test_simulate_finite_capital_without_bank_leg_keeps_cash():
+    idx = pd.date_range("2021-01-01", periods=80, freq="B")
+    prices = {c: np.linspace(10 + i, 20 + i, len(idx))
+              for i, c in enumerate(["600001", "600002"])}
+    op = pd.DataFrame(prices, index=idx)
+
+    equity, shares, cash = tbr.simulate_finite_capital(
+        op, op * 1.01, ["600001", "600002"], [],
+        26, 52, 5, capital=10_000, lot_size=100, cost=0.001)
+
+    assert set(shares) == {"600001", "600002"}
+    assert cash >= -1e-6
+    assert equity.iloc[-1] > 0
+
+
+def test_build_rotation_without_bank_leg_leaves_uninvested_weight(monkeypatch):
+    frames = {c: _frame(trend=0.01) for c in ["600001", "600002"]}
+    monkeypatch.setattr(tbr, "load_bars",
+                        lambda code, start, end, **kwargs: frames[code].copy())
+
+    panel = tbr.build_rotation(["600001", "600002"], [],
+                               "20210101", "20210131", 26, 52, 5, 0.001)
+
+    assert (panel["tech_weight"] + panel["bank_weight"] == 1.0).all()
+    assert (panel["bank_net"] == 0.0).all()
+
+
 def test_build_rotation_weights_and_no_lookahead(monkeypatch):
     frames = {c: _frame(trend=0.01 if c.startswith("6") else 0.0)
               for c in ["600001", "600002", "000001", "000002"]}

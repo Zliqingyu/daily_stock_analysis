@@ -20,6 +20,7 @@ HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 sys.path.insert(0, str(HOME / "scripts"))
 
+from scripts import report_freshness  # noqa: E402
 from scripts.next_day_plan import extract_levels  # noqa: E402
 from scripts.rotation_lowfreq_backtest import should_trade  # noqa: E402
 from src.services.cash_ledger import compute_cash_from_db  # noqa: E402
@@ -32,13 +33,7 @@ LOCK_PATH = HOME / "data" / "plan_locks.json"
 
 
 def latest_report():
-    reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
-                      if not p.name.startswith("report_alphasift_")),
-                     key=lambda p: p.stat().st_mtime)
-    latest = reports[-1] if reports else None
-    if latest and date.today().strftime("%Y%m%d") not in latest.name:
-        return None
-    return latest
+    return report_freshness.latest_report(HOME / "reports")
 
 
 def load_account():
@@ -82,7 +77,9 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         entry = float(lvl.get("entry") or price or reference_prices.get(code, 0) or 0)
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
-        warnings = validate_plan(entry, stop, tp) if (stop or tp) else []
+        # Rotation-only targets have a report entry/stop but no take-profit;
+        # RR validation is skipped there, other hard rules still apply.
+        warnings = validate_plan(entry, stop, tp, require_tp=False) if (stop or tp) else []
         val_px = price or entry
         budget_px = float(reference_prices.get(code) or entry or 0)
         ideal = float(target_values.get(code, target * val_px))

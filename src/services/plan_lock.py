@@ -62,19 +62,21 @@ def atr_boundaries(entry: float, atr: float, stop_mult: float = 1.5, tp_mult: fl
     return round(entry - stop_mult * atr, 4), round(entry + tp_mult * atr, 4)
 
 
-def validate_plan(entry: float, stop: float, tp: float, atr: float = 0.0, min_rr: float = 1.3) -> List[str]:
+def validate_plan(entry: float, stop: float, tp: float, atr: float = 0.0,
+                  min_rr: float = 1.3, require_tp: bool = True) -> List[str]:
     warnings: List[str] = []
     entry, stop, tp = _num(entry), _num(stop), _num(tp)
-    if entry <= 0 or stop <= 0 or tp <= 0:
+    if entry <= 0 or stop <= 0 or (require_tp and tp <= 0):
         return ["点位缺失"]
     if stop >= entry:
         warnings.append("止损高于买入价")
-    if tp <= entry:
+    if 0 < tp <= entry:
         warnings.append("止盈低于买入价")
     if stop < entry:
-        rr = (tp - entry) / (entry - stop)
-        if rr < min_rr:
-            warnings.append(f"RR 不足({rr:.2f}<{min_rr})")
+        if tp > 0:
+            rr = (tp - entry) / (entry - stop)
+            if rr < min_rr:
+                warnings.append(f"RR 不足({rr:.2f}<{min_rr})")
         if atr > 0 and (entry - stop) < atr:
             warnings.append("止损过紧(不足1ATR)")
     return warnings

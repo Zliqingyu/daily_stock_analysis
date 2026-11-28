@@ -54,7 +54,6 @@ def prepend_rotation_orders(body: str) -> str:
     meta = HOME / "data" / "unified_plan.json" if unified.exists() else HOME / "data" / "rotation_orders.json"
     if not path.exists():
         return body
-    header = "> 决策优先级：下方「分析结果摘要」只提供个股执行价位，不改变本段的组合目标仓位。\n\n"
     if meta.exists():
         try:
             plan = json.loads(meta.read_text(encoding="utf-8"))
@@ -62,13 +61,13 @@ def prepend_rotation_orders(body: str) -> str:
                 plan = plan["rotation"]
             as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
             if (date.today() - as_of).days > 4:
-                return header + "> ⚠️ 轮动目标未更新（as_of=" + str(plan.get("as_of")) + "），今日不参考。\n\n---\n\n" + body
+                return "> ⚠️ 轮动目标未更新（as_of=" + str(plan.get("as_of")) + "），今日不参考。\n\n---\n\n" + body
         except Exception:
-            return header + "> ⚠️ 轮动目标解析失败，今日不参考。\n\n---\n\n" + body
+            return "> ⚠️ 轮动目标解析失败，今日不参考。\n\n---\n\n" + body
     section = path.read_text(encoding="utf-8", errors="replace").strip()
     if not section:
         return body
-    return header + section + "\n\n---\n\n" + body
+    return section + "\n\n---\n\n" + body
 
 
 def integrate_unified_plan(body: str) -> str:
