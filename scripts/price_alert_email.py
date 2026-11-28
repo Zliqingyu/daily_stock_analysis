@@ -59,7 +59,9 @@ def save_state(state):
 
 
 def latest_report():
-    reps = sorted((HOME / "reports").glob("report_*.md"), key=lambda p: p.stat().st_mtime)
+    reps = sorted((p for p in (HOME / "reports").glob("report_*.md")
+                   if not p.name.startswith("report_alphasift_")),
+                  key=lambda p: p.stat().st_mtime)
     return reps[-1] if reps else None
 
 

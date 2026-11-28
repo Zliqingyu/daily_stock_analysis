@@ -65,7 +65,7 @@ def main():
     p.add_argument("--tech-codes", default=",".join(DEFAULT_TECH))
     p.add_argument("--bank-codes", default=",".join(DEFAULT_BANK))
     p.add_argument("--start", default="20210101")
-    p.add_argument("--end", default="20261127")
+    p.add_argument("--end", default=pd.Timestamp.now().strftime("%Y%m%d"))
     p.add_argument("--as-of", default="")
     p.add_argument("--fast", type=int, default=26)
     p.add_argument("--slow", type=int, default=52)

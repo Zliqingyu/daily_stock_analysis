@@ -10,13 +10,14 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import akshare as ak
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.rotation_lowfreq_backtest import (  # noqa: E402
     BOND_CODE, DEFAULT_BANK, DEFAULT_TECH, build_panel,
-    compute_signal_inputs, vol_scale, VOL_WINDOW, ANNUALIZATION,
+    compute_signal_inputs, vol_scale, should_trade, VOL_WINDOW, ANNUALIZATION,
 )
 from src.services.cash_ledger import compute_cash_from_db  # noqa: E402
 
@@ -24,14 +25,29 @@ HOME = Path(__file__).resolve().parent.parent
 DB = HOME / "data" / "stock_analysis.db"
 
 
+def next_trading_day(today):
+    """Next A-share trading session after `today`; BDay fallback on network failure."""
+    try:
+        cal = ak.tool_trade_date_hist_sina()
+        dates = pd.to_datetime(cal["trade_date"])
+        future = dates[dates > pd.Timestamp(today)]
+        if len(future):
+            return future.iloc[0]
+    except Exception:
+        pass
+    return pd.Timestamp(today) + pd.tseries.offsets.BDay(1)
+
+
 def current_holdings():
-    con = sqlite3.connect(DB)
+    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     try:
         cash = compute_cash_from_db(con)
         rows = con.execute(
-            "SELECT symbol, quantity FROM portfolio_positions "
+            "SELECT symbol, quantity, last_price FROM portfolio_positions "
             "WHERE account_id=1 AND quantity>0").fetchall()
-        return cash, {code: float(qty) for code, qty in rows}
+        holdings = {code: float(qty) for code, qty, _ in rows}
+        last_prices = {code: float(px or 0) for code, _, px in rows}
+        return cash, holdings, last_prices
     finally:
         con.close()
 
@@ -68,8 +84,7 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
         target_shares[code] = int(value // (px * lot)) * lot if px > 0 else 0
     cash_w = 1 - sum(values.values()) / capital if capital else 0.0
     today = op.index[i]
-    next_open = today + pd.tseries.offsets.BDay(1)
-    is_rebalance = next_open.month != today.month
+    is_rebalance = next_trading_day(today).month != today.month
     return {
         "as_of": str(op.index[i].date()),
         "is_rebalance_day": is_rebalance,
@@ -82,7 +97,7 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
     }
 
 
-def build_markdown(plan, current, prices, capital):
+def build_markdown(plan, current, prices, equity, threshold, outside, last_prices):
     lines = [
         "## 🔄 月度轮动目标仓位",
         f"- 基准日期：{plan['as_of']} 收盘",
@@ -101,15 +116,24 @@ def build_markdown(plan, current, prices, capital):
         delta = target - held
         px = float(prices.get(code, 0))
         action = "观察"
-        if delta < 0:
-            action = f"卖出 {-delta} 股"
-            sells.append((code, -delta))
-        elif delta > 0:
-            action = f"买入 {delta} 股"
-            buys.append((code, delta))
+        if plan["is_rebalance_day"] and delta and should_trade(target * px, held * px, equity, threshold):
+            if delta < 0:
+                action = f"卖出 {-delta} 股"
+                sells.append((code, -delta))
+            else:
+                action = f"买入 {delta} 股"
+                buys.append((code, delta))
+        elif delta:
+            action = "观察（非调仓日或低于阈值）"
         lines.append(f"| {code} | {held} | {target} | {delta:+d} | {px:.3f} | {action} |")
     if not sells and not buys:
         lines.append("| — | — | — | — | — | 无调仓动作 |")
+    if outside:
+        lines += ["", "### 轮动外持仓（本计划不管理）", "",
+                  "| 代码 | 股数 | 参考价 | 市值 |", "|---|---:|---:|---:|"]
+        for code, qty in sorted(outside.items()):
+            px = float(last_prices.get(code, 0) or prices.get(code, 0) or 0)
+            lines.append(f"| {code} | {int(qty)} | {px:.3f} | {qty * px:,.0f} |")
     lines += ["", "> 晚上看到的是当日收盘信号，按下一个交易日开盘价成交；"
               "非调仓日只观察，不据此交易。"]
     return "\n".join(lines)
@@ -123,17 +147,23 @@ def main():
     p.add_argument("--target-vol", type=float, default=0.22)
     p.add_argument("--cash-residual", action="store_true",
                    help="leave VT residual in cash instead of 511260")
+    p.add_argument("--threshold", type=float, default=0.05)
+    p.add_argument("--end", default=pd.Timestamp.now().strftime("%Y%m%d"))
     args = p.parse_args()
 
     tech, bank = DEFAULT_TECH, DEFAULT_BANK
     codes = list(dict.fromkeys(tech + bank + [BOND_CODE]))
-    op, cl, qfq = build_panel(codes, "20210101", "20261127")
-    cash, current = current_holdings()
+    op, cl, qfq = build_panel(codes, "20210101", args.end)
+    cash, current, last_prices = current_holdings()
     prices = {c: float(cl[c].iloc[-1]) for c in codes}
-    equity = args.capital or (cash + sum(current.get(c, 0) * prices.get(c, 0) for c in codes))
+    outside = {c: q for c, q in current.items() if c not in codes}
+    equity = args.capital or (cash + sum(current.get(c, 0) * prices.get(c, 0) for c in codes)
+                              + sum(q * float(last_prices.get(c, 0) or 0) for c, q in outside.items()))
     plan = latest_target(op, cl, qfq, tech, bank, equity, 100,
                          args.max_pos, args.target_vol, not args.cash_residual)
-    md = build_markdown(plan, current, prices, equity)
+    plan["equity"] = round(equity, 2)
+    plan["threshold"] = args.threshold
+    md = build_markdown(plan, current, prices, equity, args.threshold, outside, last_prices)
 
     out_dir = HOME / "data"
     out_dir.mkdir(parents=True, exist_ok=True)

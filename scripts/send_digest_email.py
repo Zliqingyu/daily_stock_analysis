@@ -4,8 +4,10 @@
 The full DSA report stays on disk; this script extracts the 挂单清单 block
 before the decision dashboard and mails only that block.
 """
+import json
 import os
 import smtplib
+from datetime import datetime
 import sys
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -28,8 +30,17 @@ def extract_digest_from_report(text: str) -> str:
 
 def append_rotation_orders(digest: str) -> str:
     path = HOME / "data" / "rotation_orders.md"
+    meta = HOME / "data" / "rotation_orders.json"
     if not path.exists():
         return digest
+    if meta.exists():
+        try:
+            plan = json.loads(meta.read_text(encoding="utf-8"))
+            if plan.get("as_of") != datetime.now().strftime("%Y-%m-%d"):
+                return digest.rstrip() + "\n\n> ⚠️ 轮动目标未更新（as_of=" \
+                    + str(plan.get("as_of")) + "），今日不参考。\n"
+        except Exception:
+            return digest.rstrip() + "\n\n> ⚠️ 轮动目标解析失败，今日不参考。\n"
     section = path.read_text(encoding="utf-8", errors="replace").strip()
     if not section:
         return digest
@@ -59,7 +70,9 @@ def smtp_host(sender: str) -> str:
 
 
 def main():
-    reports = sorted((HOME / "reports").glob("report_*.md"), key=lambda p: p.stat().st_mtime)
+    reports = sorted((p for p in (HOME / "reports").glob("report_*.md")
+                      if not p.name.startswith("report_alphasift_")),
+                     key=lambda p: p.stat().st_mtime)
     if not reports:
         print("no report found")
         return 1

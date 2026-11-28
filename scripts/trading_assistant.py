@@ -74,6 +74,8 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
     parts = [f"# DSA 交易助手 · {today}\n", GUARDRAILS, ""]
     parts.append("## 0. 月度轮动目标仓位（最高优先级）\n")
     parts.append(f"```json\n{rotation_text}\n```\n")
+    parts.append("注意：is_rebalance_day=false 时该表仅用于观察，不产生任何买卖单；"
+                 "只有 true 且偏离超过阈值时才按目标股数调仓。\n")
 
     parts.append("## 1. 持仓风控经理（Prompt）\n")
     parts.append("```text\n你是 DSA 的持仓风控经理。分析以下 A 股持仓，只做现货、不加杠杆：")
@@ -127,6 +129,9 @@ def main():
     portfolio = load_portfolio()
     trades = load_trades()
     rotation = load_rotation_plan()
+    if rotation and rotation.get("as_of") != today:
+        print(f"WARN: rotation plan as_of={rotation.get('as_of')} != {today}, ignoring stale plan")
+        rotation = None
     text = build_trading_assistant_prompts(portfolio, trades, today, rotation)
     out = HOME / "reports" / f"trading_assistant_{today.replace('-', '')}.md"
     out.write_text(text, encoding="utf-8")

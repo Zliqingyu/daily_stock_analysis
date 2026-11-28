@@ -45,8 +45,12 @@ echo "[$(date +%T)] full exit $?" >> "$LOG"
 timeout 3300 python scripts/alphasift_screen_and_analyze.py >> "$LOG" 2>&1
 echo "[$(date +%T)] alphasift exit $?" >> "$LOG"
 # 第四轮: 先生成月度轮动目标，再由交易助手据此生成每日挂单建议
-python scripts/rotation_orders.py >> "$LOG" 2>&1
-echo "[$(date +%T)] rotation orders exit $?" >> "$LOG"
+timeout 600 python scripts/rotation_orders.py >> "$LOG" 2>&1
+ROT_EXIT=$?
+echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
+if [ "$ROT_EXIT" -ne 0 ]; then
+  .venv/bin/python /home/kos/pi-feishu-bridge/feishu_send.py "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
 python scripts/trading_assistant.py >> "$LOG" 2>&1
 python scripts/send_digest_email.py >> "$LOG" 2>&1
 echo "[$(date +%T)] digest email exit $?" >> "$LOG"
