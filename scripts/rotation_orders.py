@@ -40,18 +40,19 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
                   target_vol, residual_to_bond):
     dif, dea, hist, mom = compute_signal_inputs(cl_qfq, tech, bank)
     i = len(op) - 1
-    j = i - 1
-    on = sorted([c for c in tech if dif[c].iloc[j] > dea[c].iloc[j]],
-                key=lambda c: hist[c].iloc[j], reverse=True)[:max_pos]
-    tech_w = sum(dif[c].iloc[j] > dea[c].iloc[j] for c in tech) / len(tech)
+    # Suggestion is written in the evening: use today's close signal and tell
+    # the user to execute at the NEXT open.
+    on = sorted([c for c in tech if dif[c].iloc[i] > dea[c].iloc[i]],
+                key=lambda c: hist[c].iloc[i], reverse=True)[:max_pos]
+    tech_w = sum(dif[c].iloc[i] > dea[c].iloc[i] for c in tech) / len(tech)
     basket = pd.concat([cl_qfq[c] for c in tech], axis=1).mean(axis=1)
     vol = basket.pct_change().rolling(VOL_WINDOW).std() * ANNUALIZATION ** 0.5
-    scale = vol_scale(vol.iloc[j], target_vol) if target_vol else 1.0
+    scale = vol_scale(vol.iloc[i], target_vol) if target_vol else 1.0
     bond_w = tech_w * (1 - scale) if residual_to_bond else 0.0
     if residual_to_bond and bond_w > 0 and BOND_CODE not in op.columns:
         bond_w = 0.0
     bank_slots = max(0, min(len(bank), max_pos - len(on) - (1 if bond_w > 0 else 0)))
-    bank_pick = sorted(bank, key=lambda c: mom[c].iloc[j], reverse=True)[:bank_slots]
+    bank_pick = sorted(bank, key=lambda c: mom[c].iloc[i], reverse=True)[:bank_slots]
 
     values = {c: 0.0 for c in op.columns}
     for c in on:
@@ -66,8 +67,9 @@ def latest_target(op, cl, cl_qfq, tech, bank, capital, lot, max_pos,
         px = op[code].iloc[i]
         target_shares[code] = int(value // (px * lot)) * lot if px > 0 else 0
     cash_w = 1 - sum(values.values()) / capital if capital else 0.0
-    prev = op.index[j]
-    is_rebalance = (prev.year, prev.month) != (op.index[i].year, op.index[i].month)
+    today = op.index[i]
+    next_open = today + pd.tseries.offsets.BDay(1)
+    is_rebalance = next_open.month != today.month
     return {
         "as_of": str(op.index[i].date()),
         "is_rebalance_day": is_rebalance,
@@ -84,7 +86,7 @@ def build_markdown(plan, current, prices, capital):
     lines = [
         "## 🔄 月度轮动目标仓位",
         f"- 基准日期：{plan['as_of']} 收盘",
-        f"- 状态：**{'月度调仓日' if plan['is_rebalance_day'] else '非调仓日，仅观察，不动作'}**",
+        f"- 状态：**{'月度调仓日（明早开盘执行）' if plan['is_rebalance_day'] else '非调仓日，仅观察，不动作'}**",
         f"- 目标仓位：科技 {plan['tech_weight']:.1%} / 银行 {plan['bank_weight']:.1%} / "
         f"国债 {plan['bond_weight']:.1%} / 现金 {plan['cash_weight']:.1%}",
         "",
@@ -108,7 +110,7 @@ def build_markdown(plan, current, prices, capital):
         lines.append(f"| {code} | {held} | {target} | {delta:+d} | {px:.3f} | {action} |")
     if not sells and not buys:
         lines.append("| — | — | — | — | — | 无调仓动作 |")
-    lines += ["", "> 目标股数按最新收盘价估算，实际按下一个交易日开盘价成交；"
+    lines += ["", "> 晚上看到的是当日收盘信号，按下一个交易日开盘价成交；"
               "非调仓日只观察，不据此交易。"]
     return "\n".join(lines)
 
