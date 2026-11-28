@@ -44,9 +44,9 @@ echo "[$(date +%T)] full exit $?" >> "$LOG"
 # 第三轮: AlphaSift 选股
 timeout 3300 python scripts/alphasift_screen_and_analyze.py >> "$LOG" 2>&1
 echo "[$(date +%T)] alphasift exit $?" >> "$LOG"
-# 第四轮: 交易助手 prompt + 精简邮件（只发挂单清单/摘要）
-python scripts/trading_assistant.py >> "$LOG" 2>&1
+# 第四轮: 先生成月度轮动目标，再由交易助手据此生成每日挂单建议
 python scripts/rotation_orders.py >> "$LOG" 2>&1
 echo "[$(date +%T)] rotation orders exit $?" >> "$LOG"
+python scripts/trading_assistant.py >> "$LOG" 2>&1
 python scripts/send_digest_email.py >> "$LOG" 2>&1
 echo "[$(date +%T)] digest email exit $?" >> "$LOG"

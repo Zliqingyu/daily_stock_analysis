@@ -45,6 +45,16 @@ def load_portfolio():
     return {"positions": positions, "cash": cash}
 
 
+def load_rotation_plan():
+    path = HOME / "data" / "rotation_orders.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
 def load_trades(limit=20):
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -56,15 +66,20 @@ def load_trades(limit=20):
     return [dict(r) for r in rows]
 
 
-def build_trading_assistant_prompts(portfolio, trades, today):
+def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
     positions = portfolio.get("positions") or []
     cash = portfolio.get("cash") or 0
+    rotation = rotation or {}
+    rotation_text = json.dumps(rotation, ensure_ascii=False) if rotation else "无月度轮动目标，按原 DSA 个股挂单执行"
     parts = [f"# DSA 交易助手 · {today}\n", GUARDRAILS, ""]
+    parts.append("## 0. 月度轮动目标仓位（最高优先级）\n")
+    parts.append(f"```json\n{rotation_text}\n```\n")
 
     parts.append("## 1. 持仓风控经理（Prompt）\n")
     parts.append("```text\n你是 DSA 的持仓风控经理。分析以下 A 股持仓，只做现货、不加杠杆：")
     parts.append(f"持仓：{json.dumps(positions, ensure_ascii=False)}")
     parts.append(f"可用现金：{cash:.2f} 元")
+    parts.append(f"月度轮动目标仓位：{rotation_text}")
     parts.append("""要求：
 1. 集中度：单一标的>30%、单板块>50% 分别告警；
 2. 相关性：银行/红利/同主题持仓合并计算敞口；
@@ -91,6 +106,7 @@ def build_trading_assistant_prompts(portfolio, trades, today):
     parts.append(f"你是 DSA 的 A 股交易计划助手。今天是 {today}。结合 DSA 夜报的买入位/止损位/止盈位和以下持仓：")
     parts.append(f"持仓：{json.dumps(positions, ensure_ascii=False)}")
     parts.append(f"可用现金：{cash:.2f} 元")
+    parts.append(f"月度轮动目标仓位（决定买什么、买多少）：{rotation_text}")
     parts.append("""生成带时间点的执行清单：
 - 09:15-09:25 盘前：确认隔夜消息，核对挂单价，剔除与硬规则冲突的单；
 - 09:30-10:00 开盘：只处理价格到位且赔率达标的标的，不追高；
@@ -110,7 +126,8 @@ def main():
         today = datetime.now().strftime("%Y-%m-%d")
     portfolio = load_portfolio()
     trades = load_trades()
-    text = build_trading_assistant_prompts(portfolio, trades, today)
+    rotation = load_rotation_plan()
+    text = build_trading_assistant_prompts(portfolio, trades, today, rotation)
     out = HOME / "reports" / f"trading_assistant_{today.replace('-', '')}.md"
     out.write_text(text, encoding="utf-8")
     print(out)

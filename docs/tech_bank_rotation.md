@@ -79,7 +79,7 @@ python scripts/rotation_plan.py --as-of 2026-11-27 --json-out data/rotation_plan
 
 ## 每日挂单清单接入
 
-`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 在发送 digest 前调用它，`send_digest_email.py` 把这段追加到每晚邮件中，邮件数量不变。
+`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 先生成轮动目标，再让 `trading_assistant.py` 读取它生成每日挂单建议，最后由 `send_digest_email.py` 把轮动段追加到每晚邮件中，邮件数量不变。
 
 晚上 20:00 生成目标，使用**当日收盘信号**，按**下一个交易日开盘价**执行。月末最后一个交易日的邮件标注为「月度调仓日（明早开盘执行）」，其它交易日标注为「非调仓日，仅观察，不动作」——这样晚上就能看到目标并挂单。原策略文件已备份在 `backup/pre_rotation/`，标签 `pre-rotation-strategy` 指向迁移前提交。
 
