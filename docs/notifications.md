@@ -224,7 +224,7 @@ P3 新增三类通知路由配置：
 - `MERGE_EMAIL_NOTIFICATION` 不需要额外配置；只要 `email` 仍在 report 路由后的渠道中，现有合并邮件行为保持不变。
 - `--check-notify` 会把未知渠道值报为 error，把合法但未启用的路由目标报为 warning。
 
-VPS 晚间全量任务 `scripts/daily_full.sh` 的分析阶段使用 `--no-notify`，最终由 `scripts/send_digest_email.py` 在同一次运行中推送两个渠道：邮件发送完整报告 + 一体化执行清单，飞书发送不超过 3800 字符的执行清单摘要（完整版引导查看邮件），复用现有 `FeishuSender` 与飞书静态配置。未配置飞书或 report 路由排除 `feishu` 时跳过飞书；任一已启用渠道发送失败时脚本返回非零，由现有 watchdog 告警。
+VPS 晚间全量任务 `scripts/daily_full.sh` 的分析阶段使用 `--no-notify`，最终由 `scripts/send_digest_email.py` 在同一次运行中推送两个渠道：邮件发送完整报告 + 一体化执行清单，飞书只发送不超过 3800 字符的执行清单（含持仓止损止盈，无 LLM 分析摘要；完整版引导查看邮件），复用现有 `FeishuSender` 与飞书静态配置。未配置飞书或 report 路由排除 `feishu` 时跳过飞书；任一已启用渠道发送失败时脚本返回非零，由现有 watchdog 告警。
 
 ## 聚合报告失败隔离
 

@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [测试] 修复全量离线 pytest 在 test_main_schedule_mode 中因 MagicMock 的 deadline_reached 为真触发 os._exit(0) 而静默退出；现在离线全集可完整跑完。
 - [修复] 情报源抓取不再把模块级禁用代理字典交给 requests 原地合并，避免环境代理键污染后续请求；补顺序回归测试。
 - [测试] 对齐 CI 离线全集暴露的既有测试契约：akshare 缺接口、provider 缓存、系统配置环境隔离、搜索新鲜度、报告 JSON 修复、打包/通知/数据 provider 等；本地与 CI 均无 skip/xfail。
+- [改进] 晚间飞书只发送一体化执行清单（含持仓止损止盈），完整分析报告只走邮件，避免飞书消息冗长。
 <!-- 新条目格式：- [类型] 描述（类型取值：新功能/改进/修复/文档/测试/chore）-->
 <!-- 每条独立一行追加到本段末尾，无需分类标题，合并时冲突最小 -->
 
