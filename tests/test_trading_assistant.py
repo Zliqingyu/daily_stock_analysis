@@ -68,6 +68,7 @@ def test_frozen_plan_is_not_labelled_authoritative_buy_sell_list():
 
     assert "闸门不可用，冻结调仓，本清单只保留持仓保护" in text
     assert "actions 数组是唯一权威买卖清单" not in text
+    assert "若上方标注闸门冻结，则今日只输出持仓保护，不产生任何调仓买卖单" in text
 
 
 def test_load_portfolio_uses_total_cash_field(monkeypatch):

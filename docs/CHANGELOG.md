@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 晚间全量分析的 digest 改为同轮双通道推送：邮件保留完整报告+执行清单，飞书复用 FeishuSender 发送不超过 3800 字符的执行清单摘要；未配置或路由排除飞书时跳过，任一渠道失败返回非零触发现有告警。
 - [改进] 低频轮动默认最小偏离阈值由 5% 调整为 3%（回测、实盘目标与执行清单同步）：8+14 标的 384 组参数扫描后，样本内 Calmar 1.199→1.195 基本不变，2024-2026 样本外 CAGR 33.52%→37.34%，全期 28.60%→29.20%、10bps 26.43%→27.72%、20bps 26.15%→27.02%，最大回撤未恶化；其它参数保持原值。
 - [新功能] 股票名称永久沉淀（持仓∪自选）：主解析链 `get_stock_name` 接入 `data_provider/name_resolver`（本地缓存→腾讯→天天基金），行情源缺失 name 字段时对作用域代码（`portfolio_positions` 持仓 ∪ `STOCK_LIST` 自选）兜底解析，解析成功自动写入共享永久缓存 `~/.dsa_name_cache.json`，报告不再出现"待确认股票"占位；作用域外代码行为不变。
 - [新功能] 盘中触价邮件提醒：`scripts/price_alert_email.py` 每2分钟轮询实时价（交易时段内），只报告每日日报挂单计划的价位触达——回落买入位（可挂单买入，含持仓/风险预算股数参考）、清仓止损位、全部止盈位，方向和操作以日报计划为唯一权威，盘中不叠加其他分析；每日每码每价位仅提醒一次，防骚扰。

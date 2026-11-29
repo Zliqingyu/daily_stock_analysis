@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # VPS 版每晚全量分析 (替代 GH Actions 00-daily-analysis.yml)
-# cron: 周日~周四 北京时间 19:00 → 产出次日挂单计划 + 邮件推送
+# cron: 周日~周四 北京时间 20:00 → 产出次日挂单计划 + 邮件/飞书推送
 set -u
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p logs
