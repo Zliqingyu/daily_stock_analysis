@@ -96,7 +96,7 @@ python scripts/unified_plan.py                        # 让执行清单立刻同
 
 ## 每日挂单清单接入
 
-`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 先生成轮动目标，再生成一体化执行清单，`trading_assistant.py` 和 `send_digest_email.py` 都读取同一份 unified_plan，邮件数量不变。
+`scripts/rotation_orders.py` 按当前持仓和现金计算目标仓位，并把「目标股数 / 当前股数 / 差异 / 买卖动作」写入 `data/rotation_orders.md`。`daily_full.sh` 先生成轮动目标，再生成一体化执行清单，`trading_assistant.py` 和 `send_digest_email.py` 都读取同一份 unified_plan；邮件数量不变，同一轮还会把执行清单摘要推送到飞书（完整报告仍只在邮件）。
 
 晚上 20:00 生成目标，使用**当日收盘信号**，按**下一个交易日开盘价**执行。月末最后一个交易日的邮件标注为「月度调仓日（明早开盘执行）」，其它交易日标注为「非调仓日，仅观察，不动作」——这样晚上就能看到目标并挂单。盘中触价邮件读取同一份轮动目标：调仓日只提示目标股买卖价位，非调仓日只做持仓止损/止盈保护，轮动外持仓只保护不加仓。原策略文件已备份在 `backup/pre_rotation/`，标签 `pre-rotation-strategy` 指向迁移前提交。
 

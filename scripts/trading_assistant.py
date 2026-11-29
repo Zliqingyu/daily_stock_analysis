@@ -93,7 +93,8 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
         parts.append("注意：actions 数组是唯一权威买卖清单；")
     parts.append("其它个股分析只提供执行价位。"
                  "is_rebalance_day=false 时该表仅用于观察，不产生任何买卖单；"
-                 "只有 true 或手动触发且偏离超过阈值时才按目标股数调仓。\n")
+                 "只有 true 或手动触发且偏离超过阈值时才按目标股数调仓。"
+                 "若上方标注闸门冻结，则今日只输出持仓保护，不产生任何调仓买卖单。\n")
 
     parts.append("## 1. 持仓风控经理（Prompt）\n")
     parts.append("```text\n你是 DSA 的持仓风控经理。分析以下 A 股持仓，只做现货、不加杠杆：")

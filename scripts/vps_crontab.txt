@@ -1,11 +1,20 @@
-# dsa VPS 定时任务 (北京时间)
+# DSA VPS 定时任务模板 (北京时间)
+# 说明: 生产 crontab 以 `crontab -l` 为准；本模板同步自 SG 当前 DSA 段。
 CRON_TZ=Asia/Shanghai
 
-# 每日分析: 周日~周四 19:00 (产出次日计划, 对齐 GH Actions 习惯)
-0 19 * * 0-4  cd /home/kos/dsa && .venv/bin/python main.py >> logs/daily_$(date +\%Y\%m\%d).log 2>&1
-
-# 早盘 briefing: 周一~周五 08:35 (开盘前)
-35 8 * * 1-5  bash /home/kos/dsa/scripts/morning_briefing.sh
-
-# 盘中监控: 周一~周五, 常驻进程由 systemd 管, 这里只做兜底拉起
-*/5 9-14 * * 1-5  cd /home/kos/dsa && (pgrep -f intraday_monitor > /dev/null || nohup .venv/bin/python scripts/intraday_monitor.py --interval 120 >> logs/intraday_$(date +\%Y\%m\%d).log 2>&1 &)
+# DSA LLM 错误监控
+*/5 * * * * cd /home/kos/dsa && /home/kos/dsa/.venv/bin/python scripts/llm_error_watch.py >> /home/kos/dsa/logs/llm_watch.log 2>&1
+# DSA LOF 溢价监控
+35 9 * * 1-5 /home/kos/dsa/.venv/bin/python /home/kos/dsa/scripts/lof_premium_monitor.py am >/dev/null 2>&1
+# DSA scorecard 归档
+35 20 * * 0-4 cd /home/kos/dsa && python3 scripts/scorecard_archive.py >> logs/scorecard.log 2>&1
+# DSA 早盘 briefing
+35 8 * * 1-5 /home/kos/dsa/scripts/morning_briefing.sh >> /home/kos/dsa/logs/cron.log 2>&1
+# DSA 每晚全量 (20:00, 含轮动目标/执行清单/邮件+飞书推送)
+0 20 * * 0-4 /home/kos/dsa/scripts/daily_full.sh >> /home/kos/dsa/logs/cron.log 2>&1
+# DSA 盘中触价邮件
+30-58/2 9 * * 1-5 /bin/bash /home/kos/dsa/scripts/price_alert_email.sh
+*/2 10 * * 1-5 /bin/bash /home/kos/dsa/scripts/price_alert_email.sh
+0-30/2 11 * * 1-5 /bin/bash /home/kos/dsa/scripts/price_alert_email.sh
+*/2 13-14 * * 1-5 /bin/bash /home/kos/dsa/scripts/price_alert_email.sh
+0 15 * * 1-5 /bin/bash /home/kos/dsa/scripts/price_alert_email.sh

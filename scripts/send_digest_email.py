@@ -5,11 +5,15 @@ Keeps the original subject/body format produced by EmailSender and appends the
 monthly rotation target section when it is fresh.
 """
 import json
+import re
 import sys
 from datetime import datetime, date
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
+
+# 与 ~/pi-plugins/feishu_send.py 的文本上限保持一致，避免飞书单条消息过长。
+FEISHU_DIGEST_MAX_CHARS = 3800
 
 
 def extract_digest_from_report(text: str) -> str:
@@ -23,6 +27,37 @@ def extract_digest_from_report(text: str) -> str:
         part = text.split("分析结果摘要", 1)[1].split("\n## ", 1)[0]
         return "## 📊 分析结果摘要\n" + part.strip()
     return "今日无挂单清单"
+
+
+def unified_plan_section() -> str:
+    """Return the integrated plan section, or a staleness warning for both channels."""
+    path = HOME / "data" / "unified_plan.md"
+    if not path.exists():
+        return ""
+    meta = HOME / "data" / "unified_plan.json"
+    if meta.exists():
+        try:
+            payload = json.loads(meta.read_text(encoding="utf-8"))
+            plan = payload.get("rotation") or payload
+            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+            if (date.today() - as_of).days > 4:
+                return "> ⚠️ 一体化执行清单过期（as_of=" + str(plan.get("as_of")) + "），今日不参考。"
+        except Exception:
+            return "> ⚠️ 一体化执行清单解析失败，今日不参考。"
+    return path.read_text(encoding="utf-8", errors="replace").strip()
+
+
+def build_feishu_digest(body: str) -> str:
+    """Build a short Feishu digest; always carry the integrated execution list."""
+    digest = extract_digest_from_report(body).strip() or "今日无挂单清单"
+    section = unified_plan_section()
+    if section and section not in digest:
+        digest = section + "\n\n" + digest
+    text = f"📋 DSA 晚报执行清单（{date.today().isoformat()}）\n\n{digest}\n\n完整报告见邮件。"
+    if len(text) > FEISHU_DIGEST_MAX_CHARS:
+        suffix = "\n…（完整版见邮件）"
+        text = text[:FEISHU_DIGEST_MAX_CHARS - len(suffix)] + suffix
+    return text
 
 
 def append_rotation_orders(digest: str) -> str:
@@ -72,20 +107,11 @@ def prepend_rotation_orders(body: str) -> str:
 
 def integrate_unified_plan(body: str) -> str:
     """Insert the copy-friendly execution list into the dashboard, keep the summary."""
-    path = HOME / "data" / "unified_plan.md"
-    meta = HOME / "data" / "unified_plan.json"
-    if not path.exists():
+    if not (HOME / "data" / "unified_plan.md").exists():
         return prepend_rotation_orders(body)
-    if meta.exists():
-        try:
-            payload = json.loads(meta.read_text(encoding="utf-8"))
-            plan = payload.get("rotation") or payload
-            as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
-            if (date.today() - as_of).days > 4:
-                return "> ⚠️ 一体化执行清单过期（as_of=" + str(plan.get("as_of")) + "）\n\n" + body
-        except Exception:
-            return "> ⚠️ 一体化执行清单解析失败\n\n" + body
-    section = path.read_text(encoding="utf-8", errors="replace").strip()
+    section = unified_plan_section()
+    if section.startswith("> ⚠️"):
+        return section + "\n\n" + body
     lines = body.splitlines()
     insert_at = None
     for idx, line in enumerate(lines):
@@ -110,13 +136,30 @@ def main(receivers=None, allow_stale=False):
         print(f"stale report {report.name}, skip")
         return 1
     body = report.read_text(encoding="utf-8", errors="replace")
+    # 晚间 digest 不接受早盘报告：分析失败时宁可拒发，也不能把盘前报告当晚报。
+    if not allow_stale and re.search(r"市场状态[：:].*盘前", body[:1500]):
+        print(f"pre-market report {report.name}, skip")
+        return 1
     body = integrate_unified_plan(body)
     sys.path.insert(0, str(HOME))
     from src.config import Config
+    from src.notification_contracts import is_feishu_static_configured
     from src.notification_sender.email_sender import EmailSender
-    ok = EmailSender(Config._load_from_env()).send_to_email(body, receivers=receivers)
-    print("sent" if ok else "send failed", len(body), "chars")
-    return 0 if ok else 1
+    from src.notification_sender.feishu_sender import FeishuSender
+
+    config = Config._load_from_env()
+    email_ok = EmailSender(config).send_to_email(body, receivers=receivers)
+    print("email sent" if email_ok else "email send failed", len(body), "chars")
+
+    feishu_ok = True
+    channels = getattr(config, "notification_report_channels", None) or []
+    if (not channels or "feishu" in channels) and is_feishu_static_configured(config):
+        feishu_text = build_feishu_digest(body)
+        feishu_ok = FeishuSender(config).send_to_feishu(feishu_text)
+        print("feishu sent" if feishu_ok else "feishu send failed", len(feishu_text), "chars")
+    else:
+        print("feishu skipped (not configured or routed out)")
+    return 0 if email_ok and feishu_ok else 1
 
 
 if __name__ == "__main__":
