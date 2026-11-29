@@ -26,7 +26,7 @@ from scripts.rotation_lowfreq_backtest import (  # noqa: E402
 )
 from scripts.rotation_orders import current_holdings  # noqa: E402
 from src.services.plan_lock import (  # noqa: E402
-    apply_locks_to_levels, load_locks, validate_plan,
+    apply_locks_to_levels, load_locks, requires_technical_levels, validate_plan,
 )
 
 DB = HOME / "data" / "stock_analysis.db"
@@ -74,9 +74,25 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         entry = float(lvl.get("entry") or price or reference_prices.get(code, 0) or 0)
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
-        # Rotation-only targets have a report entry/stop but no take-profit;
-        # RR validation is skipped there, other hard rules still apply.
+        # Validate the report levels first; ATR levels added below are protection
+        # only and must not retroactively change an executable rotation order.
         warnings = validate_plan(entry, stop, tp, require_tp=False) if (stop or tp) else []
+        # Every executable target must carry both protective levels.  When the
+        # LLM did not cover a rotation candidate, derive technical ATR levels.
+        technical = False
+        if requires_technical_levels(entry, stop, tp):
+            # Anchor ATR to the same entry used for validation/display, so the
+            # derived stop/target stay on the correct side of that entry.
+            levels = atr_levels(code, entry)
+            if levels:
+                if stop <= 0:
+                    stop = levels[0]
+                if tp <= 0:
+                    tp = levels[1]
+                technical = True
+        # A filled level must not contradict the plan's own entry direction.
+        if (stop or tp) and not (0 < stop < entry < tp):
+            warnings.append("点位方向不成立（止损低于买入价且止盈高于买入价）")
         val_px = price or entry
         budget_px = float(reference_prices.get(code) or entry or 0)
         ideal = float(target_values.get(code, target * val_px))
@@ -106,6 +122,9 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
             if action == "买入" and not entry:
                 action, qty = "暂缓", delta
                 basis = "缺参考价，按目标股数人工执行"
+            elif action == "买入" and (stop <= 0 or tp <= 0):
+                action, qty = "暂缓", delta
+                basis = "缺止损/止盈点位，按目标股数人工执行"
             elif action == "买入" and warnings:
                 action, qty = "暂缓", delta
                 basis = "点位不满足硬规则：" + "; ".join(warnings)
@@ -124,7 +143,8 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         actions.append({
             "code": code, "name": lvl.get("name", ""), "action": action,
             "quantity": int(qty), "entry": entry, "trigger": trigger, "stop": stop,
-            "take_profit": tp, "basis": basis,
+            "take_profit": tp,
+            "basis": basis + ("（技术保护位(ATR)）" if technical else ""),
             "invalid_if": "Stop 触发当日不再买入同股；止损后 30 天冷却" if action == "买入" else "计划点位失效则人工确认",
         })
         if max_actions and len(actions) >= max_actions:

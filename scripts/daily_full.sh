@@ -35,7 +35,24 @@ if [ -n "$HELD" ]; then
   if [ -n "$STOCKS" ]; then STOCKS="$STOCKS,$HELD"; else STOCKS="$HELD"; fi
   STOCKS=$(python3 -c "print(','.join(dict.fromkeys('$STOCKS'.split(','))))" 2>/dev/null)
 fi
-echo "[$(date +%T)] watchlist=$STOCKS" >> "$LOG"
+# 先生成规则层目标（不依赖 LLM），把轮动目标并入分析池，避免“建议买入却没分析过”
+timeout 600 python scripts/rotation_orders.py >> "$LOG" 2>&1
+ROT_EXIT=$?
+echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
+if [ "$ROT_EXIT" -ne 0 ]; then
+  .venv/bin/python $FEISHU_SENDER "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
+fi
+ROT_STOCKS=$(python3 -c "
+import sys
+sys.path.insert(0,'.')
+from scripts.rotation_orders import load_rotation_target_codes
+print(','.join(load_rotation_target_codes()) )" 2>/dev/null)
+if [ -n "$ROT_STOCKS" ]; then
+  # 轮动目标排在最前：LLM 运行时长上限到来时，优先保证可执行目标被分析。
+  STOCKS="$ROT_STOCKS,$STOCKS"
+  STOCKS=$(python3 -c "print(','.join(dict.fromkeys('$STOCKS'.split(','))))" 2>/dev/null)
+fi
+echo "[$(date +%T)] watchlist+rotation=$STOCKS" >> "$LOG"
 
 # 第一轮: 大盘复盘
 timeout 4500 python main.py --market-review --force-run --max-runtime 4440 --no-notify >> "$LOG" 2>&1
@@ -46,13 +63,7 @@ echo "[$(date +%T)] full exit $?" >> "$LOG"
 # 第三轮: AlphaSift 选股
 timeout 3300 python scripts/alphasift_screen_and_analyze.py >> "$LOG" 2>&1
 echo "[$(date +%T)] alphasift exit $?" >> "$LOG"
-# 第四轮: 先生成月度轮动目标，再由交易助手据此生成每日挂单建议
-timeout 600 python scripts/rotation_orders.py >> "$LOG" 2>&1
-ROT_EXIT=$?
-echo "[$(date +%T)] rotation orders exit $ROT_EXIT" >> "$LOG"
-if [ "$ROT_EXIT" -ne 0 ]; then
-  .venv/bin/python $FEISHU_SENDER "⚠️ DSA轮动目标生成失败 ($(date +%H:%M)) — 请查看 daily_full_${LOGDATE}.log" 2>> "$LOG"
-fi
+# 第四轮: 由交易助手据已生成的轮动目标生成每日挂单建议
 timeout 600 python scripts/unified_plan.py >> "$LOG" 2>&1
 UNIFIED_EXIT=$?
 echo "[$(date +%T)] unified plan exit $UNIFIED_EXIT" >> "$LOG"

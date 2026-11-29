@@ -6,6 +6,7 @@ never places orders or writes to the portfolio database.
 """
 import argparse
 import json
+from datetime import date, datetime
 import os
 import sqlite3
 import sys
@@ -44,6 +45,25 @@ except (TypeError, ValueError):
           file=sys.stderr)
     GAP_BUFFER_BPS = 50.0
 FREEZE_STATUS = "闸门不可用，冻结调仓"
+
+
+def rotation_target_codes(plan, max_age_days=4):
+    """Buy candidates from a fresh rotation plan; empty for stale/unreadable data."""
+    try:
+        as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
+        if (date.today() - as_of).days > max_age_days:
+            return []
+        return [c for c, q in (plan.get("target_shares") or {}).items() if q > 0]
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
+def load_rotation_target_codes(path=None):
+    path = Path(path) if path else HOME / "data" / "rotation_orders.json"
+    try:
+        return rotation_target_codes(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return []
 
 
 def next_trading_day(today):
