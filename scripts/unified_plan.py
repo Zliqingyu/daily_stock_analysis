@@ -74,9 +74,6 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
         entry = float(lvl.get("entry") or price or reference_prices.get(code, 0) or 0)
         stop = float(lvl.get("stop") or 0)
         tp = float(lvl.get("tp") or 0)
-        # Validate the report levels first; ATR levels added below are protection
-        # only and must not retroactively change an executable rotation order.
-        warnings = validate_plan(entry, stop, tp, require_tp=False) if (stop or tp) else []
         # Every executable target must carry both protective levels.  When the
         # LLM did not cover a rotation candidate, derive technical ATR levels.
         technical = False
@@ -90,7 +87,9 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                 if tp <= 0:
                     tp = levels[1]
                 technical = True
-        # A filled level must not contradict the plan's own entry direction.
+        # Validate the FINAL levels so a technical fill cannot leave a stale
+        # "missing level" warning or bypass the report's hard rules.
+        warnings = validate_plan(entry, stop, tp, require_tp=False) if (stop or tp) else []
         if (stop or tp) and not (0 < stop < entry < tp):
             warnings.append("点位方向不成立（止损低于买入价且止盈高于买入价）")
         val_px = price or entry

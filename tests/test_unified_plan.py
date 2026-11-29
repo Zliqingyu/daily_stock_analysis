@@ -201,3 +201,19 @@ def test_atr_levels_are_anchored_to_plan_entry(tmp_path, monkeypatch):
     action = actions[0]
     if action["action"] == "买入":
         assert action["stop"] < 3.90 < action["take_profit"]
+
+
+def test_final_levels_are_revalidated_after_atr_fill(tmp_path, monkeypatch):
+    """A stale 'missing level' warning must not persist, but RR still gates."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (price - 0.32, price + 0.38))
+    rotation = {
+        "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600016": 200}, "target_values": {"600016": 704},
+        "reference_prices": {"600016": 3.52},
+    }
+    levels = [{"code": "600016", "name": "民生银行", "entry": 3.52, "stop": 0, "tp": 3.80}]
+    actions = up.build_plan(rotation, levels, 50_000, {})
+    assert actions[0]["action"] == "暂缓"
+    assert "RR" in actions[0]["basis"]
+    assert "点位缺失" not in actions[0]["basis"]
