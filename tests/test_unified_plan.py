@@ -35,8 +35,9 @@ def test_missing_report_price_keeps_manual_action(tmp_path, monkeypatch):
 
 
 def test_buy_with_entry_and_stop_but_no_take_profit_is_executable(tmp_path, monkeypatch):
-    """A rotation-only buy has no report take-profit; it must not be downgraded."""
+    """A rotation-only buy gets a technical TP without triggering report RR gating."""
     monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (40.0, 46.0))
     rotation = {
         "is_rebalance_day": True, "threshold": 0.05,
         "target_shares": {"600036": 300},
@@ -144,3 +145,75 @@ def test_frozen_plan_shows_gate_status_and_no_buy_sell_actions(tmp_path, monkeyp
     assert "闸门不可用，冻结调仓" in md
     assert all(a["action"] == "持仓保护" for a in actions)
     assert not any(a["action"] in ("买入", "卖出", "暂缓") for a in actions)
+
+
+def test_buy_without_any_report_level_gets_atr_protection(tmp_path, monkeypatch):
+    """A rotation-only buy that never appeared in the LLM report still gets levels."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (3.40, 3.80))
+    rotation = {
+        "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600016": 200},
+        "target_values": {"600016": 704},
+        "reference_prices": {"600016": 3.52},
+    }
+    actions = up.build_plan(rotation, [], 50_000, {})
+    assert len(actions) == 1
+    assert actions[0]["action"] == "买入"
+    assert actions[0]["stop"] == 3.40
+    assert actions[0]["take_profit"] == 3.80
+    assert "技术保护位(ATR)" in actions[0]["basis"]
+
+
+
+def test_buy_without_levels_is_deferred(tmp_path, monkeypatch):
+    """Never emit a zero-protection buy; technical fallback failure defers it."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: None)
+    rotation = {
+        "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600016": 200}, "target_values": {"600016": 704},
+        "reference_prices": {"600016": 3.52},
+    }
+    actions = up.build_plan(rotation, [], 50_000, {})
+    assert actions[0]["action"] == "暂缓"
+    assert "点位" in actions[0]["basis"] or "参考价" in actions[0]["basis"]
+
+
+def test_atr_levels_are_anchored_to_plan_entry(tmp_path, monkeypatch):
+    """Technical levels must bracket the plan entry, not a different quote."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    seen = {}
+
+    def fake_atr(code, price=0):
+        seen["price"] = price
+        return (price - 0.8, price + 1.2)
+
+    monkeypatch.setattr(up, "atr_levels", fake_atr)
+    rotation = {
+        "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600016": 200}, "target_values": {"600016": 780},
+        "reference_prices": {"600016": 4.20},
+    }
+    levels = [{"code": "600016", "name": "民生银行", "entry": 3.90, "stop": 0, "tp": 0}]
+    actions = up.build_plan(rotation, levels, 50_000, {})
+    assert seen["price"] == 3.90
+    action = actions[0]
+    if action["action"] == "买入":
+        assert action["stop"] < 3.90 < action["take_profit"]
+
+
+def test_final_levels_are_revalidated_after_atr_fill(tmp_path, monkeypatch):
+    """A stale 'missing level' warning must not persist, but RR still gates."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (price - 0.32, price + 0.38))
+    rotation = {
+        "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600016": 200}, "target_values": {"600016": 704},
+        "reference_prices": {"600016": 3.52},
+    }
+    levels = [{"code": "600016", "name": "民生银行", "entry": 3.52, "stop": 0, "tp": 3.80}]
+    actions = up.build_plan(rotation, levels, 50_000, {})
+    assert actions[0]["action"] == "暂缓"
+    assert "RR" in actions[0]["basis"]
+    assert "点位缺失" not in actions[0]["basis"]

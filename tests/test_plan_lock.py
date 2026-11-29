@@ -171,3 +171,13 @@ def test_atr_levels_require_raw_reference_price():
     assert atr_levels_from_bars(highs, lows, closes, reference_price=0) is None
     levels = atr_levels_from_bars(highs, lows, closes, reference_price=10.0)
     assert levels and levels[0] < 10.0 < levels[1]
+
+
+
+def test_requires_technical_levels():
+    from src.services.plan_lock import requires_technical_levels
+
+    assert requires_technical_levels(10.0, 0.0, 0.0) is True
+    assert requires_technical_levels(10.0, 9.5, 0.0) is True
+    assert requires_technical_levels(10.0, 9.5, 11.0) is False
+    assert requires_technical_levels(0.0, 0.0, 0.0) is False

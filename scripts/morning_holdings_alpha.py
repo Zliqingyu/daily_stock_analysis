@@ -41,6 +41,14 @@ def load_holdings() -> list[str]:
         conn.close()
 
 
+def load_rotation_targets() -> list[str]:
+    """昨晚轮动目标中的买入标的（仅新鲜计划）：早盘也要看它们的盘。"""
+    import sys as _sys
+    _sys.path.insert(0, str(ROOT))
+    from scripts.rotation_orders import load_rotation_target_codes
+    return load_rotation_target_codes(ROOT / "data" / "rotation_orders.json")
+
+
 def load_alpha_picks() -> list[str]:
     """读取最近一次 AlphaSift 候选股。"""
     if not ALPHA_PICKS.exists():
@@ -57,11 +65,12 @@ def load_alpha_picks() -> list[str]:
 def main() -> int:
     holdings = load_holdings()
     alpha = load_alpha_picks()
+    rotation = load_rotation_targets()
 
     # 合并去重，保持顺序
     seen: set[str] = set()
     stocks: list[str] = []
-    for code in holdings + alpha:
+    for code in rotation + holdings + alpha:
         if code not in seen:
             seen.add(code)
             stocks.append(code)
@@ -71,7 +80,7 @@ def main() -> int:
         return 0
 
     stock_arg = ",".join(stocks)
-    print(f"[morning] 持仓={holdings}  AlphaSift={alpha}  合并={stock_arg}")
+    print(f"[morning] 持仓={holdings}  AlphaSift={alpha}  轮动目标={rotation}  合并={stock_arg}")
 
     env = os.environ.copy()
     env["STOCK_LIST"] = stock_arg

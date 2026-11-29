@@ -98,6 +98,11 @@ def atr_levels_from_bars(highs, lows, closes, reference_price: float = 0.0):
         return None
 
 
+def requires_technical_levels(entry: float, stop: float, tp: float) -> bool:
+    """A tradable plan must carry both protective levels; fill missing ones."""
+    return _num(entry) > 0 and (_num(stop) <= 0 or _num(tp) <= 0)
+
+
 def validate_plan(entry: float, stop: float, tp: float, atr: float = 0.0,
                   min_rr: float = 1.3, require_tp: bool = True) -> List[str]:
     warnings: List[str] = []
