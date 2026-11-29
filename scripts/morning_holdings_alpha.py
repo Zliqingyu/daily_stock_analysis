@@ -8,6 +8,7 @@
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 try:
@@ -19,6 +20,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "stock_analysis.db"
 ALPHA_PICKS = ROOT / "data" / "alpha_latest_picks.txt"
+MAX_ALPHA_PICKS_AGE_DAYS = 4
 
 
 def load_holdings() -> list[str]:
@@ -42,7 +44,7 @@ def load_holdings() -> list[str]:
 
 
 def load_rotation_targets() -> list[str]:
-    """昨晚轮动目标中的买入标的（仅新鲜计划）：早盘也要看它们的盘。"""
+    """昨晚轮动目标中的买入标的（仅新鲜且未被闸门冻结的计划）。"""
     import sys as _sys
     _sys.path.insert(0, str(ROOT))
     from scripts.rotation_orders import load_rotation_target_codes
@@ -50,14 +52,24 @@ def load_rotation_targets() -> list[str]:
 
 
 def load_alpha_picks() -> list[str]:
-    """读取最近一次 AlphaSift 候选股。"""
+    """读取 AlphaSift 候选股；缺少时间戳或超过4天的候选一律忽略。"""
     if not ALPHA_PICKS.exists():
         return []
-    line = ALPHA_PICKS.read_text().strip().splitlines()
-    if not line:
+    lines = ALPHA_PICKS.read_text(encoding="utf-8").strip().splitlines()
+    if not lines:
         return []
-    first = line[0].strip()
+    first = lines[0].strip()
     if not first or first.startswith("#"):
+        return []
+    updated = next((line for line in lines[1:]
+                    if line.strip().lower().startswith("# updated:")), "")
+    try:
+        updated_date = date.fromisoformat(updated.split(":", 1)[1].strip()[:10])
+    except (IndexError, ValueError):
+        print("[morning] AlphaSift 候选缺少有效更新时间，跳过")
+        return []
+    if (date.today() - updated_date).days > MAX_ALPHA_PICKS_AGE_DAYS:
+        print(f"[morning] AlphaSift 候选已过期 ({updated_date})，跳过")
         return []
     return [s.strip() for s in first.split(",") if s.strip()]
 

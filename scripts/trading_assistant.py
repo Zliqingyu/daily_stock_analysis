@@ -9,7 +9,6 @@ panel.py uses.
 import json
 import sqlite3
 import sys
-from datetime import date, datetime
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
@@ -141,21 +140,33 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
 
 
 def main():
+    from datetime import datetime
     today = sys.argv[1] if len(sys.argv) > 1 else ""
-    if not today:
-        from datetime import datetime
+    try:
+        datetime.strptime(today, "%Y-%m-%d")
+    except ValueError:
         today = datetime.now().strftime("%Y-%m-%d")
+    from scripts.rotation_orders import rotation_plan_is_fresh
+
     portfolio = load_portfolio()
     trades = load_trades()
-    rotation = load_unified_plan() or load_rotation_plan()
-    if rotation:
-        try:
-            as_of = datetime.strptime(rotation["as_of"], "%Y-%m-%d").date()
-            if (date.today() - as_of).days > 4:
-                raise ValueError("stale")
-        except Exception:
-            print(f"WARN: rotation plan as_of={rotation.get('as_of')} is stale, ignoring")
-            rotation = None
+    unified = load_unified_plan()
+    unified_actions = []
+    if unified and not rotation_plan_is_fresh(unified):
+        print(f"WARN: unified rotation plan as_of={unified.get('as_of')} is stale, ignoring")
+        unified_actions = unified.get("actions") or []
+        unified = None
+    # A stale unified plan must not block a fresh standalone rotation plan.
+    rotation = unified or load_rotation_plan()
+    if rotation and unified_actions and "actions" not in rotation:
+        # Keep the already-filtered action list from the unified plan; without
+        # it the assistant prompt could suggest buys the execution plan blocked.
+        rotation = dict(rotation)
+        rotation["actions"] = unified_actions
+        rotation["gate_status"] = "执行清单过期，仅保留行动作参考，禁止新增调仓买卖单"
+    if rotation and not rotation_plan_is_fresh(rotation):
+        print(f"WARN: rotation plan as_of={rotation.get('as_of')} is stale, ignoring")
+        rotation = None
     text = build_trading_assistant_prompts(portfolio, trades, today, rotation)
     out = HOME / "reports" / f"trading_assistant_{today.replace('-', '')}.md"
     out.write_text(text, encoding="utf-8")

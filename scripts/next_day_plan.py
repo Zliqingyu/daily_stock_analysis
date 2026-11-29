@@ -2,7 +2,8 @@
 """次日交易计划生成器 — 基于 AI Wave ATS 规范
 用法: python3 scripts/next_day_plan.py [报告路径]
 产出: ① 次日开盘区间预测 ② 挂单成交性校验 ③ 条件单/取消条件
-接入: daily_full.sh (盘后) 与 morning_briefing.sh (盘前) 末尾追加
+接入: 盘后/盘前链路不再直接执行本脚本；unified_plan.py 与
+      price_alert_email.py 仅复用 extract_levels() 解析日报点位，本文件 CLI 可手动运行
 """
 import json, re, sys, os, urllib.request
 from pathlib import Path
