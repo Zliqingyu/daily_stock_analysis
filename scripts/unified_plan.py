@@ -26,11 +26,13 @@ from scripts.rotation_lowfreq_backtest import (  # noqa: E402
 )
 from scripts.rotation_orders import current_holdings  # noqa: E402
 from src.services.plan_lock import (  # noqa: E402
-    apply_locks_to_levels, load_locks, requires_technical_levels, validate_plan,
+    action_lock_blocks_buy, apply_locks_to_levels, load_locks,
+    requires_technical_levels, validate_plan,
 )
 
 DB = HOME / "data" / "stock_analysis.db"
 LOCK_PATH = HOME / "data" / "plan_locks.json"
+ACTION_LOCKS_PATH = HOME / "data" / "action_locks.json"
 
 
 def latest_report():
@@ -52,6 +54,10 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
     rebalance = bool(rotation.get("is_rebalance_day")) and not rotation.get("gate_status")
     threshold = float(rotation.get("threshold", DEFAULT_THRESHOLD))
     locks = load_locks(str(LOCK_PATH))
+    action_locks = load_locks(str(ACTION_LOCKS_PATH))
+    # The plan is executed at the next open, so cooldown locks must be
+    # evaluated at execution time (today), never at a future/bogus as_of.
+    lock_day = date.today().isoformat()
     levels, _ = apply_locks_to_levels(levels, locks)
     level_map = {l["code"]: l for l in levels}
     equity = float(rotation.get("equity") or (cash + sum(h["qty"] * h["price"] for h in holdings.values())))
@@ -118,7 +124,10 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
                     continue
             else:
                 action, qty, trigger, basis = "买入", delta, "次日开盘价执行", "月度轮动目标加仓"
-            if action == "买入" and not entry:
+            if action == "买入" and action_lock_blocks_buy(action_locks, code, lock_day):
+                action, qty = "暂缓", delta
+                basis = "卖出锁定30天冷却期内，禁止买入"
+            elif action == "买入" and not entry:
                 action, qty = "暂缓", delta
                 basis = "缺参考价，按目标股数人工执行"
             elif action == "买入" and (stop <= 0 or tp <= 0):

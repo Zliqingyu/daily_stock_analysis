@@ -47,14 +47,28 @@ except (TypeError, ValueError):
 FREEZE_STATUS = "闸门不可用，冻结调仓"
 
 
-def rotation_target_codes(plan, max_age_days=4):
-    """Buy candidates from a fresh rotation plan; empty for stale/unreadable data."""
+def rotation_plan_is_fresh(plan, max_age_days=4):
+    """True when the plan has a parseable as_of within max_age_days."""
     try:
         as_of = datetime.strptime(plan["as_of"], "%Y-%m-%d").date()
-        if (date.today() - as_of).days > max_age_days:
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (date.today() - as_of).days <= max_age_days
+
+
+def rotation_target_codes(plan, max_age_days=4):
+    """Buy candidates from a fresh, executable plan; empty for stale/frozen data.
+
+    A frozen gate keeps the previous plan's target_shares verbatim, so those
+    codes are not new buy candidates and must not reach the morning briefing.
+    """
+    try:
+        if not isinstance(plan, dict) or plan.get("gate_status"):
+            return []
+        if not rotation_plan_is_fresh(plan, max_age_days):
             return []
         return [c for c, q in (plan.get("target_shares") or {}).items() if q > 0]
-    except (KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         return []
 
 

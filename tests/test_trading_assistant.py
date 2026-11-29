@@ -71,6 +71,39 @@ def test_frozen_plan_is_not_labelled_authoritative_buy_sell_list():
     assert "若上方标注闸门冻结，则今日只输出持仓保护，不产生任何调仓买卖单" in text
 
 
+def test_stale_unified_plan_falls_back_to_fresh_rotation(tmp_path, monkeypatch):
+    from datetime import date
+
+    import scripts.trading_assistant as ta
+
+    (tmp_path / "reports").mkdir()
+    monkeypatch.setattr(ta, "HOME", tmp_path)
+    monkeypatch.setattr(ta, "load_portfolio", lambda: {"positions": [], "cash": 0})
+    monkeypatch.setattr(ta, "load_trades", lambda: [])
+    monkeypatch.setattr(ta, "load_unified_plan", lambda: {
+        "as_of": "2026-01-01",
+        "target_shares": {"600000": 100},
+        "actions": [{"symbol": "600000", "action": "BUY", "quantity": 100}],
+    })
+    fresh = {"as_of": date.today().isoformat(),
+             "is_rebalance_day": True, "target_shares": {"600036": 200}}
+    monkeypatch.setattr(ta, "load_rotation_plan", lambda: fresh)
+
+    captured = {}
+
+    def capture(portfolio, trades, today, rotation=None):
+        captured["rotation"] = rotation
+        return "text"
+
+    monkeypatch.setattr(ta, "build_trading_assistant_prompts", capture)
+    ta.main()
+
+    assert captured["rotation"]["target_shares"] == {"600036": 200}
+    assert captured["rotation"]["actions"] == [
+        {"symbol": "600000", "action": "BUY", "quantity": 100}]
+    assert captured["rotation"].get("gate_status")
+
+
 def test_load_portfolio_uses_total_cash_field(monkeypatch):
     import scripts.trading_assistant as ta
 

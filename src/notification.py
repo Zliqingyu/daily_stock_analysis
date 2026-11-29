@@ -28,6 +28,7 @@ from enum import Enum
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ACTION_LOCKS_PATH = REPO_ROOT / "data" / "action_locks.json"
+PLAN_LOCKS_PATH = REPO_ROOT / "data" / "plan_locks.json"
 
 from src.config import Config, get_config
 from src.formatters import chunk_content_by_max_bytes
@@ -61,7 +62,8 @@ from src.schemas.decision_action import (
 )
 from bot.models import BotMessage
 from src.services.plan_lock import (
-    atr_levels_from_bars, display_advice_with_lock, load_locks,
+    action_lock_blocks_buy, apply_locks_to_levels, atr_levels_from_bars,
+    display_advice_with_lock, load_locks, should_alert_buy,
 )
 from src.utils.sanitize import sanitize_diagnostic_text
 from src.utils.data_processing import (
@@ -1286,20 +1288,30 @@ class NotificationService(
                     .filter(PortfolioAccount.is_active == True)  # noqa: E712
                     .all()
                 )
-                # 读现金余额（取第一个活跃账户）
-                acct = session.query(PortfolioAccount).filter(
-                    PortfolioAccount.is_active == True  # noqa: E712
-                ).first()
+                # 现金口径与轮动/一体化执行计划一致：汇总所有活跃账户。
+                # 事件重放失败的降级路径仍沿用旧的首账户快照口径。
                 cash = 0.0
-                if acct:
-                    try:
-                        from src.services.portfolio_service import PortfolioService
-                        svc = PortfolioService()
-                        snap = svc.get_portfolio_snapshot(
-                            account_id=acct.id, include_realtime=False)
-                        cash = snap.get("total_cash", 0.0)
-                    except Exception:
-                        pass
+                try:
+                    import sys as _sys
+                    root = str(REPO_ROOT)
+                    if root not in _sys.path:
+                        _sys.path.insert(0, root)
+                    from scripts.rotation_orders import current_holdings
+                    cash, _, _ = current_holdings()
+                    cash = float(cash or 0.0)
+                except Exception:
+                    acct = session.query(PortfolioAccount).filter(
+                        PortfolioAccount.is_active == True  # noqa: E712
+                    ).first()
+                    if acct:
+                        try:
+                            from src.services.portfolio_service import PortfolioService
+                            svc = PortfolioService()
+                            snap = svc.get_portfolio_snapshot(
+                                account_id=acct.id, include_realtime=False)
+                            cash = float(snap.get("total_cash", 0.0) or 0.0)
+                        except Exception:
+                            pass
             finally:
                 session.close()
 
@@ -1354,6 +1366,27 @@ class NotificationService(
                         except ValueError:
                             pass
 
+            # 与触价提醒/一体化执行计划共用同一份锁定点位：锁定的止盈止损优先于日报点位。
+            try:
+                plan_locks = load_locks(str(PLAN_LOCKS_PATH))
+                overlay = [
+                    {"code": code, "entry": 0.0,
+                     "stop": stop_map.get(code, 0), "tp": tp_map.get(code, 0)}
+                    for code in set(stop_map) | set(tp_map) | set(plan_locks)
+                ]
+                overlay, _ = apply_locks_to_levels(overlay, plan_locks)
+                for item in overlay:
+                    if item["stop"] > 0:
+                        stop_map[item["code"]] = item["stop"]
+                    if item["tp"] > 0:
+                        tp_map[item["code"]] = item["tp"]
+            except Exception:
+                pass  # 锁文件不可读时沿用日报点位
+
+            # 方向锁: 30日内卖出方向的股票不给出买入/加仓建议。
+            action_locks = load_locks(str(ACTION_LOCKS_PATH))
+            today = datetime.now().strftime("%Y-%m-%d")
+
             # 止损冷却: 近5个交易日内止损清仓的股票禁止买回 (AI Wave 防报复交易)
             cooldown: set = set()
             try:
@@ -1404,7 +1437,7 @@ class NotificationService(
                         except ValueError:
                             pass
                 # 低分持仓常无摘要行 → 用技术 ATR 保护位兜底; LLM 点位优先。
-                # 本地变量兜底, 不改写 stop_map/tp_map (买入/补低仍只用 LLM 点位)。
+                # ATR 兜底只改本地变量, 不改写 stop_map/tp_map (买入/补低仍只用日报/锁定点位)。
                 tp = tp_map.get(code, 0)
                 stop_from_atr = tp_from_atr = False
                 if stop <= 0 or tp <= 0:
@@ -1490,10 +1523,13 @@ class NotificationService(
                 name, code, action, score, stop = (
                     m.group(1), m.group(2), m.group(3), int(m.group(4)),
                     float(m.group(5)))
+                stop = stop_map.get(code, stop)  # 锁定的止损位优先于日报点位
                 if action not in ("买入", "买入（锁定）", "加仓") or score < 65 or stop <= 0:
                     continue
                 if code in cooldown:
                     continue  # 止损冷却期内禁止买回
+                if action_lock_blocks_buy(action_locks, code, today):
+                    continue  # 30日卖出方向锁定期内禁止买入/加仓
                 # FIX(20260916): 均线 R4 破位的票禁止买入/加仓 (清仓与加仓互斥)
                 if r4_codes and code in r4_codes:
                     continue
@@ -1510,9 +1546,9 @@ class NotificationService(
                     entry = stop / 0.95
                 if entry <= stop:
                     continue
-                # AI Wave RR 硬过滤: (止盈-买入)/(买入-止损) >= 1.3, 否则赔率不足不出单
-                tp = tp_map.get(code, 0)
-                if tp > entry > stop and (tp - entry) / (entry - stop) < 1.3:
+                # 与触价提醒同一套硬规则: 买点-止损间距>=3%, RR>=1.3; 弱形态不出单。
+                ok, _reason = should_alert_buy(entry, stop, tp_map.get(code, 0))
+                if not ok:
                     continue
                 size = min(cap, risk_budget * entry / (entry - stop))
                 qty = int(size / entry / 100) * 100
@@ -1545,17 +1581,17 @@ class NotificationService(
                     content)
                 if not m_dip or stop <= 0 or code in cooldown:
                     continue
+                if action_lock_blocks_buy(action_locks, code, today):
+                    continue  # 30日卖出方向锁定期内不补低
                 if r4_codes and code in r4_codes:
                     continue  # R4 清仓票不补低
                 try:
                     dip = float(m_dip.group(1).split("-")[0])
                 except ValueError:
                     continue
-                # 间距过滤: 买入位距止损不足3% → 支撑不可靠(一天内可能买完即破), 不出单
-                # RR 过滤: 距离3%但止盈空间赔率不足1.3 同样放弃 (AI Wave 风险收益比纪律)
-                tp_d = tp_map.get(code, 0)
-                rr_ok = not (tp_d > dip > stop) or (tp_d - dip) / (dip - stop) >= 1.3
-                if dip >= stop and (dip - stop) / dip >= 0.03 and rr_ok:
+                # 与买入提醒共用间距/RR硬规则: 支撑太近或赔率不足的回落单不出。
+                ok, _reason = should_alert_buy(dip, stop, tp_map.get(code, 0))
+                if ok:
                     size = min(cap * 0.5, risk_budget * 0.5 * dip / (dip - stop))
                     add_qty = int(size / dip / 100) * 100
                     if add_qty > 0:

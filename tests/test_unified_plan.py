@@ -1,8 +1,12 @@
+import json
+from datetime import date
+
 from scripts import unified_plan as up
 
 
 def test_build_plan_buy_and_protect_only(tmp_path, monkeypatch):
     monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "ACTION_LOCKS_PATH", tmp_path / "action_locks.json")
     rotation = {
         "as_of": "2026-11-27", "is_rebalance_day": True,
         "target_shares": {"600036": 300, "601288": 600},
@@ -37,6 +41,7 @@ def test_missing_report_price_keeps_manual_action(tmp_path, monkeypatch):
 def test_buy_with_entry_and_stop_but_no_take_profit_is_executable(tmp_path, monkeypatch):
     """A rotation-only buy gets a technical TP without triggering report RR gating."""
     monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    monkeypatch.setattr(up, "ACTION_LOCKS_PATH", tmp_path / "action_locks.json")
     monkeypatch.setattr(up, "atr_levels", lambda code, price=0: (40.0, 46.0))
     rotation = {
         "is_rebalance_day": True, "threshold": 0.05,
@@ -217,3 +222,89 @@ def test_final_levels_are_revalidated_after_atr_fill(tmp_path, monkeypatch):
     assert actions[0]["action"] == "暂缓"
     assert "RR" in actions[0]["basis"]
     assert "点位缺失" not in actions[0]["basis"]
+
+
+def _locked_buy_inputs(monkeypatch, tmp_path, as_of, until):
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "plan_locks.json")
+    action_path = tmp_path / "action_locks.json"
+    action_path.write_text(json.dumps(
+        {"600036": {"action": "卖出", "until": until}}), encoding="utf-8")
+    monkeypatch.setattr(up, "ACTION_LOCKS_PATH", action_path)
+    rotation = {
+        "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600036": 300},
+        "target_values": {"600036": 12_600},
+        "reference_prices": {"600036": 42.0},
+    }
+    if as_of is not None:
+        rotation["as_of"] = as_of
+    levels = [{"code": "600036", "name": "招商银行", "entry": 42.0,
+               "stop": 40.0, "tp": 46.0}]
+    return rotation, levels
+
+
+def test_active_sell_lock_blocks_rotation_buy(tmp_path, monkeypatch):
+    """An active sell lock at execution time must not emit a buy action."""
+    from datetime import timedelta
+    rotation, levels = _locked_buy_inputs(
+        monkeypatch, tmp_path, "2020-01-01",
+        (date.today() + timedelta(days=5)).isoformat())
+
+    actions = up.build_plan(
+        rotation, levels, 50_000, {"600036": {"qty": 100, "price": 42.5}})
+
+    assert not any(a["action"] == "买入" for a in actions)
+    assert actions[0]["action"] == "暂缓"
+    assert "冷却" in actions[0]["basis"]
+
+
+def test_expired_sell_lock_allows_buy(tmp_path, monkeypatch):
+    """A lock already expired at execution time does not block a buy."""
+    rotation, levels = _locked_buy_inputs(
+        monkeypatch, tmp_path, date.today().isoformat(), "2020-01-31")
+
+    actions = up.build_plan(
+        rotation, levels, 50_000, {"600036": {"qty": 100, "price": 42.5}})
+
+    assert actions[0]["action"] == "买入"
+
+
+def test_sell_lock_falls_back_to_today_without_as_of(tmp_path, monkeypatch):
+    """Without as_of, the lock cutoff is today's date."""
+    rotation, levels = _locked_buy_inputs(
+        monkeypatch, tmp_path, None, "2020-01-31")
+
+    class FakeDate:
+        @staticmethod
+        def today():
+            return date(2026, 11, 29)
+
+    monkeypatch.setattr(up, "date", FakeDate)
+    actions = up.build_plan(
+        rotation, levels, 50_000, {"600036": {"qty": 100, "price": 42.5}})
+
+    assert actions[0]["action"] == "买入"
+
+
+def test_sell_locked_buy_does_not_consume_cash(tmp_path, monkeypatch):
+    """A deferred cooldown buy must not reserve cash for later targets."""
+    monkeypatch.setattr(up, "LOCK_PATH", tmp_path / "locks.json")
+    action_path = tmp_path / "action_locks.json"
+    action_path.write_text(json.dumps(
+        {"600036": {"action": "卖出", "until": "2099-12-31"}}), encoding="utf-8")
+    monkeypatch.setattr(up, "ACTION_LOCKS_PATH", action_path)
+    rotation = {
+        "as_of": date.today().isoformat(), "is_rebalance_day": True, "threshold": 0.05,
+        "target_shares": {"600036": 300, "601288": 600},
+        "target_values": {"600036": 12600, "601288": 4716},
+        "reference_prices": {"600036": 42.0, "601288": 7.86},
+    }
+    levels = [
+        {"code": "600036", "entry": 42.0, "stop": 40.0, "tp": 46.0},
+        {"code": "601288", "entry": 7.86, "stop": 7.4, "tp": 8.6},
+    ]
+    actions = up.build_plan(rotation, levels, 13_000, {})
+    locked = next(a for a in actions if a["code"] == "600036")
+    other = next(a for a in actions if a["code"] == "601288")
+    assert locked["action"] == "暂缓"
+    assert other["action"] == "买入" and other["quantity"] == 600

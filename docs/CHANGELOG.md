@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 执行清单买入不再忽略卖出后 30 天方向锁：按执行日（当日）复核 action_locks.json，冷却期内的轮动买入降级为暂缓，与盘中买入提醒口径一致。
 - [修复] 晚间全量分析的 digest 改为同轮双通道推送：邮件保留完整报告+执行清单，飞书复用 FeishuSender 发送不超过 3800 字符的执行清单摘要；未配置或路由排除飞书时跳过，任一渠道失败返回非零触发现有告警。
 - [改进] 低频轮动默认最小偏离阈值由 5% 调整为 3%（回测、实盘目标与执行清单同步）：8+14 标的 384 组参数扫描后，样本内 Calmar 1.199→1.195 基本不变，2024-2026 样本外 CAGR 33.52%→37.34%，全期 28.60%→29.20%、10bps 26.43%→27.72%、20bps 26.15%→27.02%，最大回撤未恶化；其它参数保持原值。
 - [新功能] 股票名称永久沉淀（持仓∪自选）：主解析链 `get_stock_name` 接入 `data_provider/name_resolver`（本地缓存→腾讯→天天基金），行情源缺失 name 字段时对作用域代码（`portfolio_positions` 持仓 ∪ `STOCK_LIST` 自选）兜底解析，解析成功自动写入共享永久缓存 `~/.dsa_name_cache.json`，报告不再出现"待确认股票"占位；作用域外代码行为不变。
@@ -69,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [修复] 轮动目标标的并入晚间与早盘 LLM 分析池（不写回自选池）；轮动买入目标即使没被 LLM 覆盖也用 ATR 补止损止盈，不再出现"买入但点位为0"。
 - [测试] 新增轮动目标早盘合并、无 LLM 点位买入的技术保护位回归测试。
 - [修复] 轮动买入目标缺点位时改为暂缓（不再输出零止损/止盈买单），技术保护位以报告价为锚，陈旧轮动计划不并入分析池。
+- [修复] 卖出冷却锁按执行日判定且在扣减现金前拦截，未来 as_of 不能绕过；执行清单过期时交易助手保留已过滤 action 并禁止新增调仓单。
+- [文档] 补齐早报投递看门狗、陈旧分析池过滤、早报助手回退等用户可见变更说明。
 <!-- 新条目格式：- [类型] 描述（类型取值：新功能/改进/修复/文档/测试/chore）-->
 <!-- 每条独立一行追加到本段末尾，无需分类标题，合并时冲突最小 -->
 
