@@ -64,14 +64,15 @@ def test_evening_digest_sends_both_email_and_feishu(digest_home):
     assert "FULL_REPORT_MARKER" in email_body
 
     feishu_text = feishu_send.call_args.args[0]
-    assert "挂单清单" in feishu_text
-    assert "完整报告见邮件" in feishu_text
+    assert "执行清单" in feishu_text
+    assert "完整分析见邮件" in feishu_text
+    assert "招行：买入 100 股" not in feishu_text
     assert "FULL_REPORT_MARKER" not in feishu_text
     assert len(feishu_text) <= sd.FEISHU_DIGEST_MAX_CHARS
 
 
 def test_feishu_digest_always_includes_execution_plan(digest_home):
-    """A report starting with 挂单清单 must not hide the integrated plan from Feishu."""
+    """Feishu always carries the integrated plan, never the LLM report body."""
     patches = _patch_senders(_config())
     with patches[0], patches[1], patches[2] as feishu_send:
         assert sd.main() == 0
@@ -79,6 +80,7 @@ def test_feishu_digest_always_includes_execution_plan(digest_home):
     text = feishu_send.call_args.args[0]
     assert "今日执行清单" in text
     assert "| 600036 | 买入 | 100 |" in text
+    assert "🟢 招行：买入" not in text
 
 
 def test_stale_plan_warning_reaches_feishu(digest_home):
@@ -114,13 +116,13 @@ def test_feishu_digest_includes_plan_when_order_block_is_missing(digest_home):
 
     assert "今日执行清单" in feishu_send.call_args.args[0]
     assert "| 600036 | 买入 | 100 |" in feishu_send.call_args.args[0]
+    assert "🟢 招行：买入" not in feishu_send.call_args.args[0]
 
 
 def test_long_feishu_digest_is_truncated(digest_home):
     report = digest_home / "reports" / ("report_" + TODAY.replace("-", "") + ".md")
-    report.write_text(
-        "# 📋 挂单清单\n" + ("🟢 招行：买入 | 评分 63\n" * 500) + "\n---\n\n"
-        "FULL_REPORT_MARKER\n", encoding="utf-8")
+    (digest_home / "data" / "unified_plan.md").write_text(
+        "## 📊 今日执行清单\n" + ("| 600036 | 买入 | 100 |\n" * 400), encoding="utf-8")
 
     patches = _patch_senders(_config())
     with patches[0], patches[1], patches[2] as feishu_send:

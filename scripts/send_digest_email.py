@@ -47,13 +47,10 @@ def unified_plan_section() -> str:
     return path.read_text(encoding="utf-8", errors="replace").strip()
 
 
-def build_feishu_digest(body: str) -> str:
-    """Build a short Feishu digest; always carry the integrated execution list."""
-    digest = extract_digest_from_report(body).strip() or "今日无挂单清单"
-    section = unified_plan_section()
-    if section and section not in digest:
-        digest = section + "\n\n" + digest
-    text = f"📋 DSA 晚报执行清单（{date.today().isoformat()}）\n\n{digest}\n\n完整报告见邮件。"
+def build_feishu_digest() -> str:
+    """Feishu gets only the integrated execution list; full analysis stays in email."""
+    section = unified_plan_section() or "今日无执行清单。"
+    text = f"📋 DSA 执行清单（{date.today().isoformat()}）\n\n{section}\n\n完整分析见邮件。"
     if len(text) > FEISHU_DIGEST_MAX_CHARS:
         suffix = "\n…（完整版见邮件）"
         text = text[:FEISHU_DIGEST_MAX_CHARS - len(suffix)] + suffix
@@ -154,7 +151,7 @@ def main(receivers=None, allow_stale=False):
     feishu_ok = True
     channels = getattr(config, "notification_report_channels", None) or []
     if (not channels or "feishu" in channels) and is_feishu_static_configured(config):
-        feishu_text = build_feishu_digest(body)
+        feishu_text = build_feishu_digest()
         feishu_ok = FeishuSender(config).send_to_feishu(feishu_text)
         print("feishu sent" if feishu_ok else "feishu send failed", len(feishu_text), "chars")
     else:
