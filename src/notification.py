@@ -1144,19 +1144,38 @@ class NotificationService(
             datetime.now().strftime("%Y-%m-%d"),
         )
 
+    def _summary_held_codes(self):
+        """Held codes from the portfolio truth, or None when unavailable."""
+        try:
+            from scripts.rotation_orders import current_holdings
+            _, holdings, _ = current_holdings()
+            return {str(code).strip() for code in (holdings or {})}
+        except Exception:
+            return None
+
     def _count_display_decisions(
         self,
         results: List[AnalysisResult],
         report_language: Optional[str] = None,
+        held_codes=None,
     ) -> Tuple[int, int, int]:
         language = report_language or self._get_report_language(results)
+        if held_codes is None:
+            held_codes = self._summary_held_codes()
         buckets = [
             display_decision_type_for_result(result, report_language=language)
             for result in results
         ]
-        buy_count = sum(1 for bucket in buckets if bucket == "buy")
-        sell_count = sum(1 for bucket in buckets if bucket == "sell")
-        hold_count = len(buckets) - buy_count - sell_count
+        adjusted = []
+        for result, bucket in zip(results, buckets):
+            if (bucket == "sell" and held_codes is not None
+                    and str(getattr(result, "code", "") or "").strip() not in held_codes):
+                adjusted.append("hold")
+            else:
+                adjusted.append(bucket)
+        buy_count = sum(1 for bucket in adjusted if bucket == "buy")
+        sell_count = sum(1 for bucket in adjusted if bucket == "sell")
+        hold_count = len(adjusted) - buy_count - sell_count
         return buy_count, sell_count, hold_count
 
     def _get_signal_level(self, result: AnalysisResult) -> tuple:

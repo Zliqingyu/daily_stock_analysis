@@ -181,3 +181,29 @@ def test_requires_technical_levels():
     assert requires_technical_levels(10.0, 9.5, 0.0) is True
     assert requires_technical_levels(10.0, 9.5, 11.0) is False
     assert requires_technical_levels(0.0, 0.0, 0.0) is False
+
+
+def test_lock_writer_skips_non_held_levels_without_entry():
+    from src.services.plan_lock import filter_levels_for_locking
+
+    levels = [
+        {"code": "600021", "entry": 0.0, "stop": 10.17, "tp": 0.0},
+        {"code": "160644", "entry": 0.0, "stop": 1.24, "tp": 1.33},
+        {"code": "600036", "entry": 43.0, "stop": 42.5, "tp": 46.0},
+        {"code": "601288", "entry": 7.78, "stop": 7.54, "tp": 8.06},
+    ]
+    kept = filter_levels_for_locking(levels, {"600036"})
+    assert [item["code"] for item in kept] == ["600036", "601288"]
+
+
+def test_prune_stale_locks_drops_non_held_without_entry():
+    from src.services.plan_lock import prune_stale_locks
+
+    locks = {
+        "600021": {"entry": 0.0, "stop": 10.17, "tp": 0.0},
+        "160644": {"entry": 0.0, "stop": 1.24, "tp": 1.33},
+        "600036": {"entry": 43.0, "stop": 42.5, "tp": 46.0},
+        "601288": {"entry": 7.78, "stop": 7.54, "tp": 8.06},
+    }
+    kept = prune_stale_locks(locks, {"600036"})
+    assert set(kept) == {"600036", "601288"}

@@ -183,7 +183,8 @@ def main():
     from next_day_plan import extract_levels
     from src.services.plan_lock import (
         action_lock_blocks_buy, alert_decisions, apply_locks_to_levels,
-        load_locks, position_size_guard, save_locks, validate_plan,
+        filter_levels_for_locking, load_locks, position_size_guard,
+        prune_stale_locks, save_locks, validate_plan,
     )
 
     now = datetime.now()
@@ -199,10 +200,25 @@ def main():
     if unified_levels:
         levels = unified_levels
         log(f"触价点位来自一体化执行清单: {len(levels)}条")
+    try:
+        from src.services.portfolio_service import PortfolioService
+        _snap = PortfolioService().get_portfolio_snapshot(include_realtime=False)
+        held_codes = {
+            str(p["symbol"]).strip()
+            for account in (_snap.get("accounts") or [])
+            for p in (account.get("positions") or [])
+            if (p.get("quantity") or 0) > 0
+        }
+    except Exception:
+        held_codes = None
+    if held_codes is not None:
+        levels = filter_levels_for_locking(levels, held_codes)
     # Lock the exit plan: stop may only move up, target may never move down.
     locks = load_locks(str(LOCK_PATH))
     before = {l["code"]: (l.get("stop"), l.get("tp")) for l in levels}
     levels, locks = apply_locks_to_levels(levels, locks)
+    if held_codes is not None:
+        locks = prune_stale_locks(locks, held_codes)
     if not DRY:
         save_locks(str(LOCK_PATH), locks)
     for l in levels:

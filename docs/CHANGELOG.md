@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [修复] 卖出/减仓口径统一以真实持仓为准：非持仓标的不再计入摘要的 🔴卖出 数，LLM 对非持仓明确禁给减仓/卖出/清仓建议；触价锁只保留持仓或有效买入计划，并清理已无持仓且无买入计划的陈旧锁。
 - [修复] 执行清单买入不再忽略卖出后 30 天方向锁：按执行日（当日）复核 action_locks.json，冷却期内的轮动买入降级为暂缓，与盘中买入提醒口径一致。
 - [修复] 晚间全量分析的 digest 改为同轮双通道推送：邮件保留完整报告+执行清单，飞书复用 FeishuSender 发送不超过 3800 字符的执行清单摘要；未配置或路由排除飞书时跳过，任一渠道失败返回非零触发现有告警。
 - [改进] 低频轮动默认最小偏离阈值由 5% 调整为 3%（回测、实盘目标与执行清单同步）：8+14 标的 384 组参数扫描后，样本内 Calmar 1.199→1.195 基本不变，2024-2026 样本外 CAGR 33.52%→37.34%，全期 28.60%→29.20%、10bps 26.43%→27.72%、20bps 26.15%→27.02%，最大回撤未恶化；其它参数保持原值。

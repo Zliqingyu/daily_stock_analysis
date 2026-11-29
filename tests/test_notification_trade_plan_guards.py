@@ -152,3 +152,14 @@ def test_sell_direction_lock_suppresses_buy_and_dip(tmp_path, monkeypatch):
     block = _block(report, _positions())
     assert "今日无达标新买入信号" in block
     assert "加仓" not in block and "回落至" not in block
+
+
+def test_sell_count_excludes_non_held_reduce():
+    results = [
+        SimpleNamespace(code="600021", action="reduce", sentiment_score=38,
+                        report_language="zh"),
+        SimpleNamespace(code="600036", action="reduce", sentiment_score=52,
+                        report_language="zh"),
+    ]
+    counts = NotificationService()._count_display_decisions(results, held_codes={"600036"})
+    assert counts == (0, 1, 1)

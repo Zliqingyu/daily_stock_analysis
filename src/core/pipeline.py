@@ -1838,7 +1838,10 @@ class StockAnalysisPipeline:
             return out
         return {
             "held": False,
-            "instruction": "用户未持有该标的，可按新建仓视角评估买入价值。",
+            "instruction": (
+                "用户未持有该标的，只能按新建仓视角评估买入价值；"
+                "不得给出减仓、卖出或清仓建议。"
+            ),
         }
 
     def _agent_result_to_analysis_result(

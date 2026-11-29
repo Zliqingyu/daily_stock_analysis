@@ -283,6 +283,30 @@ def action_lock_blocks_buy(locks: Dict[str, Any], code: str, today: str) -> bool
     return bool(until and until >= today)
 
 
+def filter_levels_for_locking(levels: Any, held_codes: Any = None) -> list:
+    """Keep only levels backed by a holding or a real buy plan.
+
+    A report-level stop/tp on a stock the user does not hold is an observation,
+    not an executable plan; locking it creates stale sell locks.
+    """
+    held = {str(code).strip() for code in (held_codes or ())}
+    kept = []
+    for level in levels or []:
+        code = str((level or {}).get("code") or "").strip()
+        if code in held or _num((level or {}).get("entry")) > 0:
+            kept.append(level)
+    return kept
+
+
+def prune_stale_locks(locks: Dict[str, Any], held_codes: Any = None) -> Dict[str, Any]:
+    """Drop locks that have neither a current holding nor a buy plan."""
+    held = {str(code).strip() for code in (held_codes or ())}
+    return {
+        code: entry for code, entry in (locks or {}).items()
+        if str(code).strip() in held or _num((entry or {}).get("entry")) > 0
+    }
+
+
 def load_locks(path: str) -> Dict[str, Any]:
     try:
         with open(path, "r", encoding="utf-8") as handle:
