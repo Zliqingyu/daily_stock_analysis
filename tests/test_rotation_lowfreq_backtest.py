@@ -182,8 +182,9 @@ def test_gate_failure_freezes_rebalances(monkeypatch, capsys):
     def boom(**kwargs):
         raise RuntimeError("akshare down")
 
-    # CI akshare builds may not expose this endpoint at all; the stub supplies it.
+    # CI akshare builds may not expose these endpoints at all; stubs supply them.
     monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em", boom, raising=False)
+    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily", boom, raising=False)
     op, raw, qfq = _panel(n=60)
     gate = rlb.load_market_bear(op.index, "20260301")
     assert str(gate.dtype) == "boolean"
@@ -194,6 +195,26 @@ def test_gate_failure_freezes_rebalances(monkeypatch, capsys):
                               0.05, 1, "W", market_bear=gate)
     assert trades == 0  # no buys, no forced switch, no sells on frozen dates
     assert (eq.to_numpy() == 100_000.0).all()
+
+
+def test_gate_falls_back_to_sina(monkeypatch):
+    def em_boom(**kwargs):
+        raise RuntimeError("eastmoney down")
+
+    idx = pd.date_range("2018-01-01", periods=900, freq="B")
+    sina_df = pd.DataFrame({
+        "date": idx,
+        "close": np.linspace(5000.0, 3000.0, len(idx)),
+    })
+    monkeypatch.setattr(rlb.ak, "stock_zh_index_daily_em", em_boom, raising=False)
+    monkeypatch.setattr(
+        rlb.ak, "stock_zh_index_daily", lambda **kwargs: sina_df, raising=False)
+
+    op, _, _ = _panel(n=60)
+    gate = rlb.load_market_bear(op.index, "20260301")
+    assert str(gate.dtype) == "boolean"
+    assert gate.notna().any()
+    assert bool(gate.dropna().all())  # steadily declining index -> bear
 
 
 def test_normal_gate_series_keeps_legacy_behaviour():

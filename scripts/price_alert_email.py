@@ -32,6 +32,16 @@ LOCK_PATH = HOME / "data" / "plan_locks.json"
 DRY = "--dry" in sys.argv
 FORCE = "--force" in sys.argv
 
+# 空仓只认“买入”；已持仓时，持有/持仓保护/加仓也允许在回落买入位提醒加仓。
+BUY_ACTIONS = ("", "买入")
+ADD_ACTIONS = ("加仓", "持有", "持仓保护")
+
+
+def allow_entry_alert(action, held_qty):
+    if action in BUY_ACTIONS:
+        return True
+    return bool(held_qty) and action in ADD_ACTIONS
+
 
 def log(msg):
     with open(LOG, "a") as f:
@@ -264,7 +274,7 @@ def main():
         nm = f"{q.get('name')}({code})" if q.get("name") else f"{l.get('name')}({code})"
         held_qty = held.get(code, {}).get("qty")
 
-        dec = alert_decisions(l, px, st)
+        dec = alert_decisions(l, px, st, is_add=bool(held_qty))
         if rotation and code not in rot_buy and dec["buy"]:
             log(f"轮动过滤 {code}: 非调仓日或非目标股, 抑制买入提醒")
             dec = dict(dec)
@@ -274,7 +284,12 @@ def main():
         # 止损优先：一旦触发，当天该码不再出买入提醒，并撤销先前提示。
         if dec["stop"]:
             q_txt = f"持仓 {held_qty:,}股 — 按计划止损处理" if held_qty else "该信号作废, 勿接"
-            prior = "；今日买入位提醒作废" if st.get("entry") else ""
+            if st.get("add"):
+                prior = "；今日加仓提醒作废"
+            elif st.get("entry"):
+                prior = "；今日买入位提醒作废"
+            else:
+                prior = ""
             triggers.append(
                 f"{tag} 🔴 止损位触达 | {nm} 现价 {px:.2f} < 计划止损位 {l['stop']:.2f}\n"
                 f"   → {q_txt}{prior}")
@@ -286,13 +301,23 @@ def main():
             log(f"方向锁定 {code}: 止损后30天冷却，抑制买入提醒")
             st["suppressed_buy"] = True
 
-        if (dec["buy"] and l.get("unified_action", "") in ("", "买入")
+        action = l.get("unified_action", "")
+        entry_ok = allow_entry_alert(action, held_qty)
+        position_too_big = False
+        if (dec["buy"] and entry_ok and held_qty and equity > 0
+                and held_qty * px >= equity * 0.30):
+            position_too_big = True
+            log(f"加仓拦截 {code}: 现有持仓 {held_qty * px:.0f} 已达总权益30%")
+            st["suppressed_buy"] = True
+
+        if (dec["buy"] and entry_ok and not position_too_big
                 and not st.get("stop") and not action_lock_blocks_buy(action_locks, code, today)):
             size_warnings = position_size_guard(l["entry"], l["stop"], cash, equity)
             if size_warnings:
                 log(f"仓位拦截 {code}: {'; '.join(size_warnings)}")
                 st["suppressed_buy"] = True
             else:
+                is_add = bool(held_qty)
                 if held_qty:
                     qty_txt = f"已持仓 {held_qty:,}股, 加仓数量按你的资金计划执行"
                 elif l.get("stop", 0) > 0 and l["entry"] > l["stop"]:
@@ -303,10 +328,14 @@ def main():
                     qty_txt = f"风险预算建议 {lots}股" if lots >= 100 else "资金不足一手风险预算, 自行斟酌"
                 else:
                     qty_txt = "挂单买入"
+                label = "加仓位触达" if is_add else "买入位触达"
                 triggers.append(
-                    f"{tag} 🟢 买入位触达 | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
-                    f"   → 可挂单买入 ({qty_txt}; 计划止损 {l.get('stop', 0) or '—'} / 止盈 {l.get('tp', 0) or '—'})")
+                    f"{tag} 🟢 {label} | {nm} 现价 {px:.2f} ≤ 计划买入位 {l['entry']:.2f}\n"
+                    f"   → 可挂单{'加仓' if is_add else '买入'} ({qty_txt}; "
+                    f"计划止损 {l.get('stop', 0) or '—'} / 止盈 {l.get('tp', 0) or '—'})")
                 st["entry"] = True
+                if is_add:
+                    st["add"] = True
                 action_locks[code] = {"action": "买入", "until": plus_days(today, 3)}
         elif dec["reason"] and not st.get("suppressed_buy") and l.get("entry", 0) > 0 and px <= l["entry"]:
             log(f"买入提醒抑制 {code}: {dec['reason']}")

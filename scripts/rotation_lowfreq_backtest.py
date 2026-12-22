@@ -20,7 +20,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.tech_bank_rotation import load_bars, ema, trade_cost  # noqa: E402
+from scripts.tech_bank_rotation import (  # noqa: E402
+    _retry, ema, load_bars, trade_cost,
+)
 
 DEFAULT_TECH = ["002371", "600460", "002049", "603986", "300661",
                 "603501", "600584", "002156"]
@@ -92,6 +94,22 @@ def build_panel(codes, start, end):
     return op, cl, cl_qfq
 
 
+def _fetch_csi300():
+    """CSI300 daily bars from Eastmoney, falling back to Sina."""
+    try:
+        df = ak.stock_zh_index_daily_em(symbol="sh000300")
+        if df is None or df.empty:
+            raise ValueError("empty eastmoney response")
+        return df
+    except Exception as exc:
+        print(f"WARN CSI300 eastmoney failed ({exc}); trying sina",
+              file=sys.stderr)
+        df = ak.stock_zh_index_daily(symbol="sh000300")
+        if df is None or df.empty:
+            raise RuntimeError("sina returned no CSI300 rows")
+        return df
+
+
 def load_market_bear(index, end):
     """CSI300 bear flag: close below both MA200 and MA120, point-in-time.
 
@@ -101,7 +119,7 @@ def load_market_bear(index, end):
     of silently assuming a bull market.
     """
     try:
-        df = ak.stock_zh_index_daily_em(symbol="sh000300")
+        df = _retry(_fetch_csi300, attempts=3)
         df["date"] = pd.to_datetime(df["date"])
         close = df.set_index("date")["close"].astype(float).sort_index()
         ma200 = close.rolling(200).mean()

@@ -2,7 +2,7 @@
 """LLM 多模型降级链 — 按 LLM_CHAIN 的顺序调用, 第一个有回复的胜出.
 
 链格式(逗号分隔): <provider>/<model>, provider ∈ opencode-go | glm
-默认: opencode-go/deepseek-v4.1-flash,glm/glm-5.3-flash,opencode-go/hy4-flash-free
+默认: opencode-go/deepseek-v4.1-flash,glm/glm-5.3-flash
 
 key 从环境变量读:
   OPENCODE_KEY  opencode Go 订阅
@@ -22,8 +22,7 @@ import urllib.request
 import uuid
 
 DEFAULT_CHAIN = ("opencode-go/deepseek-v4.1-flash,"
-                 "glm/glm-5.3-flash,"
-                 "opencode-go/hy4-flash-free")
+                 "glm/glm-5.3-flash")
 
 # provider -> (key 环境变量, base 环境变量, 默认 base)
 PROVIDERS = {

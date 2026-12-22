@@ -1,6 +1,45 @@
 from datetime import date
 
-from scripts.price_alert_email import rotation_scope, load_unified_levels
+from scripts.price_alert_email import (
+    allow_entry_alert, rotation_scope, load_unified_levels,
+)
+from src.services.plan_lock import alert_decisions
+
+
+def test_allow_entry_alert_empty_position_only_buys():
+    assert allow_entry_alert("", 0) is True
+    assert allow_entry_alert("买入", 0) is True
+    assert allow_entry_alert("持有", 0) is False
+    assert allow_entry_alert("持仓保护", 0) is False
+    assert allow_entry_alert("加仓", 0) is False
+
+
+def test_allow_entry_alert_held_position_allows_add():
+    for action in ("买入", "加仓", "持有", "持仓保护", ""):
+        assert allow_entry_alert(action, 100) is True
+    assert allow_entry_alert("观望", 100) is False
+    assert allow_entry_alert("回避", 100) is False
+
+
+def test_held_position_add_alert_uses_pullback_entry():
+    level = {"entry": 4.76, "stop": 4.68, "tp": 5.20}
+    decision = alert_decisions(level, 4.75, {}, is_add=True)
+    assert decision["buy"] is True
+    assert decision["stop"] is False
+    assert allow_entry_alert("持仓保护", 100) is True
+
+
+def test_fresh_entry_keeps_three_percent_gap_rule():
+    level = {"entry": 4.76, "stop": 4.68, "tp": 5.20}
+    decision = alert_decisions(level, 4.75, {}, is_add=False)
+    assert decision["buy"] is False
+
+
+def test_stop_still_blocks_add():
+    level = {"entry": 4.76, "stop": 4.68, "tp": 5.20}
+    decision = alert_decisions(level, 4.60, {})
+    assert decision["buy"] is False
+    assert decision["stop"] is True
 
 
 def test_rotation_scope_on_rebalance_day():

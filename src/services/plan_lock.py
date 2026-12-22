@@ -172,11 +172,15 @@ def should_alert_buy(entry: float, stop: float, tp: float,
     return True, ""
 
 
-def alert_decisions(level: Dict[str, Any], price: float, state: Dict[str, Any]):
+def alert_decisions(level: Dict[str, Any], price: float, state: Dict[str, Any],
+                    *, is_add: bool = False):
     """Decide which alerts may fire for one level at the current price.
 
     Stop is checked before buy: once the stop triggers, the buy alert is
     suppressed even if the price had also crossed the buy point earlier.
+    For an existing position, the add alert uses a tighter 1.5% minimum
+    entry-stop gap; this lets a valid "hold and add on pullback" plan fire
+    without loosening the 3% rule for fresh entries.
     """
     entry = _num(level.get("entry"))
     stop = _num(level.get("stop"))
@@ -186,7 +190,8 @@ def alert_decisions(level: Dict[str, Any], price: float, state: Dict[str, Any]):
 
     buy_ok, reason = False, ""
     if not stopped and not state.get("entry") and entry > 0 and price <= entry:
-        buy_ok, reason = should_alert_buy(entry, stop, tp)
+        buy_ok, reason = should_alert_buy(
+            entry, stop, tp, min_gap=0.015 if is_add else 0.03)
 
     return {
         "buy": buy_ok,

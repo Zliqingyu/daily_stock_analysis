@@ -5,7 +5,7 @@ CRON_TZ=Asia/Shanghai
 # DSA LLM 错误监控
 */5 * * * * cd /home/kos/dsa && /home/kos/dsa/.venv/bin/python scripts/llm_error_watch.py >> /home/kos/dsa/logs/llm_watch.log 2>&1
 # DSA LOF 溢价监控
-35 9 * * 1-5 /home/kos/dsa/.venv/bin/python /home/kos/dsa/scripts/lof_premium_monitor.py am >/dev/null 2>&1
+# [已停用 2026-12-03] 35 9 * * 1-5 /home/kos/dsa/.venv/bin/python /home/kos/dsa/scripts/lof_premium_monitor.py am >/dev/null 2>&1
 # DSA scorecard 归档
 35 20 * * 0-4 cd /home/kos/dsa && python3 scripts/scorecard_archive.py >> logs/scorecard.log 2>&1
 # DSA 早盘 briefing

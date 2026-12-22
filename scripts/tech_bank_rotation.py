@@ -9,6 +9,8 @@ This script never places orders and is not wired into the daily analysis flow.
 """
 import argparse
 import json
+import sys
+import time
 from pathlib import Path
 
 import akshare as ak
@@ -20,17 +22,103 @@ DEFAULT_BANK = ["601166", "600036", "000001", "601288", "600028", "601857"]
 MIN_COMMISSION = 5.0
 STAMP_CHANGE = pd.Timestamp("2023-08-28")
 
+# Eastmoney resets connections for minutes at a time. After this many failed
+# codes in one process, skip it for the rest of the run instead of paying the
+# timeout for every remaining symbol.
+_EM_FAILURES = 0
+_EM_MAX_FAILURES = 3
+
+
+def _retry(fn, attempts: int = 3, delay: float = 1.0):
+    """Call fn with exponential backoff and re-raise the last error."""
+    last_exc = None
+    for i in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:
+            last_exc = exc
+            if i + 1 < attempts:
+                time.sleep(delay * (2 ** i))
+    raise last_exc
+
+
+def _exchange_symbol(code: str) -> str:
+    if code.startswith(("4", "8")):
+        return "bj" + code
+    if code.startswith(("6", "5", "9")):
+        return "sh" + code
+    return "sz" + code
+
+
+def _fetch_eastmoney(code, start, end, adjust, is_fund):
+    if is_fund:
+        return ak.fund_etf_hist_em(symbol=code, period="daily",
+                                   start_date=start, end_date=end, adjust=adjust)
+    return ak.stock_zh_a_hist(symbol=code, period="daily",
+                              start_date=start, end_date=end, adjust=adjust)
+
+
+def _fetch_tencent(code, start, end, adjust):
+    return ak.stock_zh_a_hist_tx(symbol=_exchange_symbol(code), start_date=start,
+                                 end_date=end, adjust=adjust, timeout=20)
+
+
+def _fetch_sina(code, start, end, adjust, is_fund):
+    symbol = _exchange_symbol(code)
+    if is_fund:
+        df = ak.fund_etf_hist_sina(symbol=symbol).copy()
+        df["date"] = pd.to_datetime(df["date"])
+        mask = ((df["date"] >= pd.to_datetime(start))
+                & (df["date"] <= pd.to_datetime(end)))
+        return df.loc[mask]
+    return ak.stock_zh_a_daily(symbol=symbol, start_date=start,
+                               end_date=end, adjust=adjust)
+
 
 def load_bars(code: str, start: str, end: str, adjust: str = "qfq") -> pd.DataFrame:
+    global _EM_FAILURES
+
     is_fund = len(code) == 5 or code[0] in "15"
-    if is_fund:
-        df = ak.fund_etf_hist_em(symbol=code, period="daily",
-                                 start_date=start, end_date=end, adjust=adjust)
+    errors = []
+    df = pd.DataFrame()
+
+    if _EM_FAILURES < _EM_MAX_FAILURES:
+        try:
+            df = _retry(lambda: _fetch_eastmoney(code, start, end, adjust, is_fund),
+                        attempts=2)
+        except Exception as exc:
+            _EM_FAILURES += 1
+            errors.append(f"eastmoney: {exc}")
+            print(f"[rotation] {code} eastmoney failed: {exc}", file=sys.stderr)
     else:
-        df = ak.stock_zh_a_hist(symbol=code, period="daily",
-                                start_date=start, end_date=end, adjust=adjust)
+        errors.append("eastmoney: skipped after repeated failures")
+
+    if df is None or df.empty:
+        sources = (
+            ("tencent", lambda: _fetch_tencent(code, start, end, adjust)),
+            ("sina", lambda: _fetch_sina(code, start, end, adjust, is_fund)),
+        )
+        for name, fetch in sources:
+            try:
+                df = _retry(fetch, attempts=3)
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+                continue
+            if df is not None and not df.empty:
+                print(f"[rotation] {code} fell back to {name}", file=sys.stderr)
+                break
+
+    if df is None or df.empty:
+        raise RuntimeError(
+            f"load_bars({code}) failed from all sources: {'; '.join(errors)}")
+
     df = df.rename(columns={"日期": "date", "开盘": "open", "收盘": "close",
                             "最高": "high", "最低": "low", "成交量": "volume"})
+    required = ("date", "open", "high", "low", "close", "volume")
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError(
+            f"load_bars({code}) missing columns {missing}: {list(df.columns)}")
     # Long qfq history can contain non-positive adjusted prices after large
     # corporate actions; those bars produce infinite returns and must be dropped.
     df = df[(df["open"] > 0) & (df["close"] > 0)].copy()
