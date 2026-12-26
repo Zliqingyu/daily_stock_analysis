@@ -14,13 +14,15 @@ from pathlib import Path
 HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME))
 DB = HOME / "data" / "stock_analysis.db"
+from src.services.advisory_rules import market_gate_annotation  # noqa: E402
 
 GUARDRAILS = """## DSA 硬规则（必须遵守，违反即作废）
 
 1. **拒绝假突破**：收盘价突破关键位必须大于 1%，且成交量大于 5 日均量的 1.2 倍；否则只观察，不给买入。盘中触及不算突破。
 2. **拒绝假下单**：买点距止损小于 3%、RR 小于 1.3、或现金不足一手（100 股）时，不出单。
 3. **拒绝当天买入又卖出**：同一标的当天若买点和止损同时触发，两个信号全部作废并标记「冲突待人工确认」；止损触发后当天不再给买入；已有持仓的保护单与本日新买入单分开标注，不得混成一条。
-4. 只做 A 股 / ETF 现货，不用杠杆、不做空、不自动下单。"""
+4. 只做 A 股 / ETF 现货，不用杠杆、不做空、不自动下单。
+5. **退出缓冲**：原有买卖规则不变，但跌破关键均线（如 MA20）确认退出时保留 2% 缓冲——以收盘价为准，需收盘低于 MA20×0.98 才算有效破位；未破缓冲前维持原建议。"""
 
 
 def load_portfolio():
@@ -82,7 +84,11 @@ def build_trading_assistant_prompts(portfolio, trades, today, rotation=None):
     cash = portfolio.get("cash") or 0
     rotation = rotation or {}
     rotation_text = json.dumps(rotation, ensure_ascii=False) if rotation else "无月度轮动目标，按原 DSA 个股挂单执行"
-    parts = [f"# DSA 交易助手 · {today}\n", GUARDRAILS, ""]
+    header = [f"# DSA 交易助手 · {today}\n"]
+    gate_line = market_gate_annotation()
+    if gate_line:
+        header.append(gate_line + "\n")
+    parts = header + [GUARDRAILS, ""]
     parts.append("## 0. 月度轮动目标仓位（最高优先级）\n")
     parts.append(f"```json\n{rotation_text}\n```\n")
     if rotation.get("gate_status"):

@@ -34,6 +34,7 @@ from src.config import Config, get_config
 from src.formatters import chunk_content_by_max_bytes
 from src.enums import ReportType
 from src.market_phase_summary import format_public_market_status_line, format_public_phase_pack_excerpt
+from src.services.advisory_rules import market_gate_annotation
 from src.notification_routing import (
     get_notification_route_config,
     split_notification_route_channels,
@@ -1622,6 +1623,7 @@ class NotificationService(
                 return content
             block = [
                 "# 📋 挂单清单", "",
+                market_gate_annotation(), "",
                 "**卖出保护单**", *sell_lines, ""]
             if dip_lines:
                 block += ["**回落买入单（已持仓股补低）**", *dip_lines, ""]

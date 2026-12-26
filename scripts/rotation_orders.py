@@ -311,6 +311,11 @@ def main():
                         f"(default {GAP_BUFFER_BPS}, env DSA_ROTATION_GAP_BUFFER_BPS)")
     args = p.parse_args()
 
+    try:
+        from src.services.advisory_rules import refresh_market_gate
+        refresh_market_gate()
+    except Exception as exc:  # gate annotation is best-effort, never blocks the plan
+        print(f"WARN market gate refresh failed: {exc}", file=sys.stderr)
     tech, bank = DEFAULT_TECH, DEFAULT_BANK
     codes = list(dict.fromkeys(tech + bank + [BOND_CODE]))
     op, cl, qfq = build_panel(codes, "20210101", args.end)

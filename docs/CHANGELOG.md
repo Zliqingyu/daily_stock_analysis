@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [改进] 报告/执行清单新增「大盘闸门」标注（沪深300 vs MA60，仅标注、不拦截买卖建议）；个股与交易助手 Prompt 增加退出缓冲规则：破关键均线（MA20）需收盘低于 MA20×0.98 才确认有效破位，原买入卖出规则不变。
 - [修复] 卖出/减仓口径统一以真实持仓为准：非持仓标的不再计入摘要的 🔴卖出 数，LLM 对非持仓明确禁给减仓/卖出/清仓建议；触价锁只保留持仓或有效买入计划，并清理已无持仓且无买入计划的陈旧锁。
 - [修复] 执行清单买入不再忽略卖出后 30 天方向锁：按执行日（当日）复核 action_locks.json，冷却期内的轮动买入降级为暂缓，与盘中买入提醒口径一致。
 - [修复] 晚间全量分析的 digest 改为同轮双通道推送：邮件保留完整报告+执行清单，飞书复用 FeishuSender 发送不超过 3800 字符的执行清单摘要；未配置或路由排除飞书时跳过，任一渠道失败返回非零触发现有告警。

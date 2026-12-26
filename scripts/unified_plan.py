@@ -29,6 +29,7 @@ from src.services.plan_lock import (  # noqa: E402
     action_lock_blocks_buy, apply_locks_to_levels, load_locks,
     requires_technical_levels, validate_plan,
 )
+from src.services.advisory_rules import market_gate_annotation  # noqa: E402
 
 DB = HOME / "data" / "stock_analysis.db"
 LOCK_PATH = HOME / "data" / "plan_locks.json"
@@ -160,7 +161,7 @@ def build_plan(rotation, levels, cash, holdings, max_actions=None):
     return actions
 
 
-def render_markdown(plan, actions):
+def render_markdown(plan, actions, market_gate: str = ""):
     status = plan.get("gate_status") or (
         "月度调仓日" if plan.get("is_rebalance_day") else "非调仓日，仅持仓保护")
     lines = [
@@ -170,6 +171,7 @@ def render_markdown(plan, actions):
         + ("（手动触发）" if plan.get("manual_rebalance") and not plan.get("gate_status") else ""),
         f"组合目标：科技 {plan.get('tech_weight', 0):.1%} / 银行 {plan.get('bank_weight', 0):.1%} / "
         f"国债 {plan.get('bond_weight', 0):.1%} / 现金 {plan.get('cash_weight', 0):.1%}",
+        *([market_gate] if market_gate else []),
         "",
     ]
     if not actions:
@@ -258,9 +260,11 @@ def main():
     levels += fallback_levels_from_report(report, holdings, {l["code"] for l in levels})
     equity = cash + sum(h["qty"] * h["price"] for h in holdings.values())
     actions = build_plan(plan, levels, cash, holdings)
-    md = render_markdown(plan, actions)
+    gate_annotation = market_gate_annotation()
+    md = render_markdown(plan, actions, market_gate=gate_annotation)
     Path(args.json_out).write_text(json.dumps(
-        {"rotation": plan, "equity": equity, "actions": actions},
+        {"rotation": plan, "equity": equity, "actions": actions,
+         "market_gate": gate_annotation},
         ensure_ascii=False, indent=2), encoding="utf-8")
     Path(args.md_out).write_text(md + "\n", encoding="utf-8")
     print(md)
