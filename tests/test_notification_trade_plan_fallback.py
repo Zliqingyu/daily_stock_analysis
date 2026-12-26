@@ -57,6 +57,15 @@ def clear_atr_cache():
     NotificationService._atr_levels_cached.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def isolate_plan_locks(tmp_path, monkeypatch):
+    """Ignore runtime lock files from data/ so tests are deterministic."""
+    monkeypatch.setattr("src.notification.PLAN_LOCKS_PATH",
+                        tmp_path / "plan_locks.json")
+    monkeypatch.setattr("src.notification.ACTION_LOCKS_PATH",
+                        tmp_path / "action_locks.json")
+
+
 @pytest.fixture
 def held_db():
     db = SimpleNamespace(get_session=lambda: FakeSession())
